@@ -317,6 +317,115 @@ export function createWorkbench(ctx) {
       facts.push("Plain folder (not a git repository)");
     }
     for (const fact of facts) el.workspaceCard.append(element("p", "muted", fact));
+
+    if (workspace.worktree?.setup) {
+      renderSetupResult(workspace.worktree.setup);
+    } else if (workspace.git?.isRepo && !workspace.worktree && workspace.projectId) {
+      el.workspaceCard.append(setupSection(workspace.projectId));
+    }
+  }
+
+  function plural(count, word) {
+    return `${count} ${word}${count === 1 ? "" : "s"}`;
+  }
+
+  /** What was carried into this task's worktree, and how its setup command went. */
+  function renderSetupResult(setup) {
+    const parts = [];
+    if (setup.copied?.length) parts.push(`copied ${plural(setup.copied.length, "ignored file")}`);
+    if (setup.linked?.length) parts.push(`linked ${setup.linked.join(", ")}`);
+    const line = element("p", "muted setup-line", parts.length ? `Set up: ${parts.join("; ")}` : "Set up: nothing to carry over");
+    if (setup.copied?.length) line.title = setup.copied.join(", ");
+    el.workspaceCard.append(line);
+    for (const problem of setup.errors || []) {
+      el.workspaceCard.append(element("p", "muted danger-text", problem));
+    }
+    if (setup.command) {
+      const ran = setup.command;
+      const status = ran.ok
+        ? `Setup command finished: ${ran.command}`
+        : `Setup command failed (${ran.error || `exit ${ran.code}`}): ${ran.command}`;
+      const result = element("details", "setup-output");
+      result.append(element("summary", ran.ok ? "muted" : "muted danger-text", status));
+      if (ran.output) result.append(element("pre", null, ran.output));
+      el.workspaceCard.append(result);
+    }
+  }
+
+  /**
+   * For a repo worked on directly: what a new worktree of it would get, and
+   * the optional command to run in each one. Loaded only when opened.
+   */
+  function setupSection(projectId) {
+    const section = element("details", "setup-box");
+    section.append(element("summary", null, "Worktree setup"));
+    const body = element("div", "setup-body");
+    section.append(body);
+    let loaded = false;
+    const render = (data) => {
+      body.replaceChildren();
+      const plan = data.plan;
+      body.append(
+        element(
+          "p",
+          "muted",
+          plan.source === "worktreeinclude"
+            ? "New worktrees get the ignored files listed in .worktreeinclude."
+            : "New worktrees get every git-ignored file up to 1 MB, except documents and media. Add a .worktreeinclude file to choose instead.",
+        ),
+      );
+      const copyLine = element(
+        "p",
+        "muted",
+        plan.copy.length ? `Copied: ${plan.copy.join(", ")}` : "Copied: nothing",
+      );
+      body.append(copyLine);
+      body.append(
+        element(
+          "p",
+          "muted",
+          plan.link.length
+            ? `Linked, not copied: ${plan.link.join(", ")} (shared with this folder)`
+            : "Linked: nothing",
+        ),
+      );
+      if (plan.skipped?.length) {
+        body.append(element("p", "muted", `Skipped: ${plan.skipped.map((item) => `${item.path} (${item.reason})`).join(", ")}`));
+      }
+      const row = element("div", "commit-box");
+      const input = element("input");
+      input.type = "text";
+      input.placeholder = "Setup command, optional (for example: npm ci)";
+      input.value = data.command || "";
+      input.setAttribute("aria-label", "Command to run in each new worktree");
+      const save = button("Save", "button secondary", async () => {
+        try {
+          render(
+            await api("/api/worktree-setup", {
+              method: "POST",
+              body: JSON.stringify({ projectId, command: input.value }),
+            }),
+          );
+          showToast(input.value.trim() ? "Setup command saved" : "Setup command cleared");
+        } catch (error) {
+          reportError(error);
+        }
+      });
+      row.append(input, save);
+      body.append(row);
+    };
+    section.addEventListener("toggle", async () => {
+      if (!section.open || loaded) return;
+      loaded = true;
+      body.replaceChildren(element("p", "muted", "Checking the folder…"));
+      try {
+        render(await api(`/api/worktree-setup?projectId=${encodeURIComponent(projectId)}`));
+      } catch (error) {
+        loaded = false;
+        body.replaceChildren(element("p", "muted danger-text", error.message));
+      }
+    });
+    return section;
   }
 
   async function loadChanges({ quiet = false } = {}) {
@@ -883,11 +992,14 @@ export function createWorkbench(ctx) {
 
   /** Read by sendMessage: should the new task get its own worktree? */
   function wantsWorktree() {
-    return (
+    const wanted =
       !state.activeSessionId &&
       !el.worktreeToggle.classList.contains("hidden") &&
-      el.worktreeToggle.getAttribute("aria-pressed") === "true"
-    );
+      el.worktreeToggle.getAttribute("aria-pressed") === "true";
+    // Creating it, copying files and any setup command happen before the
+    // first message is sent, which can take a moment.
+    if (wanted) showToast("Creating the worktree and setting it up…");
+    return wanted;
   }
 
   function permissionLabel(sessionId) {

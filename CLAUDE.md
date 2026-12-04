@@ -480,6 +480,21 @@ Studio is left in place and still works; the two use separate data folders
   aborts a conflicted merge so the main folder is untouched. Removing a
   worktree must `releaseAndWait` first: Windows will not delete a folder the
   CLI still has as its working directory (verified, that was the bug).
+- **A new worktree is set up, not bare** (`src/worktree-setup.mjs`). Git
+  leaves out everything it ignores, which is what the user's projects need
+  to run: `.env`, keystore and `local.properties` files, `node_modules`, and
+  in some projects a project-local `jdk`, `android-sdk`, `.gradle-home`,
+  `gradle-dist` and `.avd` (gigabytes, pointed at by a setenv script). Small
+  ignored files are copied: exactly what `.worktreeinclude` lists (Claude
+  Code's own convention), or else every one up to 1 MB that is not a document
+  or media file (without that rule, a private PDF kept in a project would be
+  copied into every worktree). Dependency and toolchain folders are **linked**
+  (junction on Windows), never copied. `removeWorktree` removes those links
+  first and refuses if one was replaced by a real folder: `git worktree
+  remove` leaves a junction behind (verified), and nothing may ever delete
+  through a link. An optional per-repo setup command (stored in the app's
+  data, not the repo) runs in each new worktree; its timeout kills the whole
+  process tree, since killing only the shell left the command running.
 - **Changes come from a PreToolUse hook, not git.** `onBeforeEdit` records each
   file's pre-task bytes the first time an edit tool touches it, so the review
   works in plain folders and stays per-task when tasks share a folder. Shell

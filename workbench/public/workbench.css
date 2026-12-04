@@ -586,3 +586,48 @@ body:not(.is-desktop) .desktop-only {
   position: absolute;
   inset: 4px 0 0 8px;
 }
+
+/* ---- Worktree setup ---------------------------------------------------- */
+
+.setup-box,
+.setup-output {
+  margin-top: 6px;
+  font-size: 12px;
+}
+
+.setup-box summary,
+.setup-output summary {
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.setup-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.setup-body .muted {
+  overflow-wrap: anywhere;
+}
+
+.setup-output pre {
+  max-height: 200px;
+  margin: 6px 0 0;
+  padding: 8px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--code-bg);
+  font-size: 11px;
+  white-space: pre-wrap;
+}
+
+/* The worktree switch adds a button to the composer row. With the side panel
+   open that row no longer fits, and Studio's horizontal scroll hid the last
+   control behind a scrollbar, so it wraps to a second line instead. */
+.composer-controls {
+  flex-wrap: wrap;
+  overflow-x: visible;
+}

@@ -10,7 +10,7 @@
 // bring it into the project folder; removing the worktree cleans up.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,8 +31,13 @@ git("config", "user.email", "e2e@example.invalid");
 git("config", "user.name", "Workbench E2E");
 git("config", "core.autocrlf", "false");
 writeFileSync(path.join(project, "README.md"), "# Demo\n");
+writeFileSync(path.join(project, ".gitignore"), ".env\nnode_modules/\nsetup-ran.txt\n");
 git("add", ".");
 git("commit", "-q", "-m", "first");
+// What a worktree must carry over: an ignored secrets file and packages.
+writeFileSync(path.join(project, ".env"), "DEMO_KEY=e2e\n");
+mkdirSync(path.join(project, "node_modules", "demo-pkg"), { recursive: true });
+writeFileSync(path.join(project, "node_modules", "demo-pkg", "index.js"), "module.exports = 42;\n");
 
 const results = [];
 function check(name, ok, detail = "") {
@@ -126,6 +131,43 @@ try {
   );
   await page.click("#terminalToggle");
 
+  // Worktree setup, from the project's own card: preview, then save a command.
+  if ((await page.getAttribute("#inspectorToggle", "aria-pressed")) !== "true") {
+    await page.click("#inspectorToggle");
+  }
+  await page.waitForSelector(".setup-box", { timeout: 15000 });
+  await page.click(".setup-box summary");
+  await page.waitForSelector(".setup-body input", { timeout: 20000 });
+  const preview = (await page.locator(".setup-body").innerText()).replace(/\s+/g, " ");
+  check(
+    "Worktree setup previews what a new worktree gets",
+    preview.includes("Copied: .env") && preview.includes("Linked, not copied: node_modules"),
+    preview.slice(0, 160),
+  );
+  if (screens) await page.screenshot({ path: path.join(screens, "setup-preview.png") });
+  const composerFits = await page.evaluate(() => {
+    const row = document.querySelector(".composer-controls");
+    const last = [...row.children].filter((node) => node.offsetParent).pop();
+    const rowBox = row.getBoundingClientRect();
+    const lastBox = last.getBoundingClientRect();
+    return row.scrollWidth <= row.clientWidth + 1 && lastBox.right <= rowBox.right + 1;
+  });
+  check("composer controls all fit with the side panel open", composerFits);
+  await page.fill(
+    ".setup-body input",
+    `node -e "require('fs').writeFileSync('setup-ran.txt', process.cwd())"`,
+  );
+  await page.click(".setup-body button");
+  await page.waitForTimeout(1000);
+  const savedCommand = await page.evaluate(async (id) => {
+    const token = localStorage.getItem("claude-cli-studio-token");
+    const response = await fetch(`/api/worktree-setup?projectId=${encodeURIComponent(id)}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    return (await response.json()).command;
+  }, projectId);
+  check("setup command is saved for the project", /setup-ran\.txt/.test(savedCommand || ""), savedCommand);
+
   // A real task in its own worktree.
   await page.click("#worktreeToggle");
   await page.selectOption("#modeSelect", "bypassPermissions");
@@ -154,6 +196,28 @@ try {
   check("worktree task is listed under its project in the sidebar", listed);
   check("file created inside the worktree", existsSync(path.join(worktreePath, "hello.txt")));
   check("project folder untouched while the task works", !existsSync(path.join(project, "hello.txt")));
+  let linkOk = false;
+  try {
+    linkOk =
+      lstatSync(path.join(worktreePath, "node_modules")).isSymbolicLink() &&
+      readFileSync(path.join(worktreePath, "node_modules", "demo-pkg", "index.js"), "utf8").includes("42");
+  } catch {
+    linkOk = false;
+  }
+  const ranIn = existsSync(path.join(worktreePath, "setup-ran.txt"))
+    ? readFileSync(path.join(worktreePath, "setup-ran.txt"), "utf8")
+    : "";
+  check(
+    "setup command ran inside the new worktree",
+    path.resolve(ranIn).toLowerCase() === path.resolve(worktreePath).toLowerCase(),
+    ranIn,
+  );
+  check(
+    "worktree got the ignored .env copied and node_modules linked",
+    existsSync(path.join(worktreePath, ".env")) &&
+      readFileSync(path.join(worktreePath, ".env"), "utf8") === "DEMO_KEY=e2e\n" &&
+      linkOk,
+  );
   check(
     "branch pill shows the task branch",
     (await page.textContent("#taskBranch")).trim() === `claude/task-${sessionId.slice(0, 8)}`,
@@ -166,6 +230,15 @@ try {
   await page.click("#inspectorRefresh");
   await page.waitForSelector(".change-item", { timeout: 20000 });
   const changeText = await page.locator(".change-item").first().innerText();
+  const setupLine = (await page.locator(".setup-line").innerText().catch(() => "")).trim();
+  check(
+    "Changes panel says what setup carried over",
+    setupLine === "Set up: copied 1 ignored file; linked node_modules",
+    setupLine,
+  );
+  const commandLine = (await page.locator(".setup-output summary").innerText().catch(() => "")).trim();
+  check("Changes panel reports the setup command finished", commandLine.startsWith("Setup command finished"), commandLine);
+  if (screens) await page.screenshot({ path: path.join(screens, "setup-result.png") });
   check("Changes pane lists hello.txt as added", /A\s*hello\.txt/.test(changeText), changeText.replace(/\s+/g, " "));
   await page.click(".change-item .change-header");
   await page.waitForSelector(".diff-line.add", { timeout: 5000 });
@@ -215,6 +288,11 @@ try {
   const toasts = await page.locator("#toastRegion").innerText();
   if (toasts.trim()) console.log(`toasts: ${toasts.replace(/\s+/g, " ")}`);
   check("remove deletes the worktree folder", !existsSync(worktreePath));
+  check(
+    "removing the worktree leaves the real node_modules and .env alone",
+    existsSync(path.join(project, "node_modules", "demo-pkg", "index.js")) &&
+      existsSync(path.join(project, ".env")),
+  );
   check(
     "remove deletes the task branch",
     git("branch", "--list", `claude/task-${sessionId.slice(0, 8)}`).trim() === "",

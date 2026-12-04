@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, realpathSync, statSync } from "node:fs";
-import { chmod, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -55,6 +55,7 @@ import {
   worktreeStatus,
 } from "./src/git-workspace.mjs";
 import { TaskStore } from "./src/task-store.mjs";
+import { applySetup, planSetup, runSetupCommand } from "./src/worktree-setup.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -205,6 +206,56 @@ const streamCleanupTimers = new Map();
 const pendingMessageSessions = new Set();
 const changeTracker = new ChangeTracker(path.join(DATA_DIRECTORY, "changes"));
 const taskStore = new TaskStore(path.join(DATA_DIRECTORY, "tasks.json"));
+
+// Optional per-repository command run in each new worktree (an install, say).
+// Kept in the app's own data, keyed by repo folder, so nothing is added to
+// the user's repository.
+const SETUP_COMMANDS_FILE = path.join(DATA_DIRECTORY, "worktree-setup.json");
+
+function repoKey(repoRoot) {
+  const resolved = path.resolve(repoRoot);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+async function readSetupCommands() {
+  try {
+    return JSON.parse(await readFile(SETUP_COMMANDS_FILE, "utf8")) || {};
+  } catch {
+    return {};
+  }
+}
+
+async function setupCommandFor(repoRoot) {
+  return (await readSetupCommands())[repoKey(repoRoot)]?.command || "";
+}
+
+async function saveSetupCommand(repoRoot, command) {
+  const all = await readSetupCommands();
+  if (command) all[repoKey(repoRoot)] = { command };
+  else delete all[repoKey(repoRoot)];
+  await mkdir(DATA_DIRECTORY, { recursive: true });
+  const temporary = `${SETUP_COMMANDS_FILE}.${process.pid}.tmp`;
+  await writeFile(temporary, `${JSON.stringify(all, null, 2)}
+`, { mode: 0o600 });
+  await rename(temporary, SETUP_COMMANDS_FILE);
+}
+
+/** Copies, links, then runs the project's setup command, in a new worktree. */
+async function prepareWorktree(worktree) {
+  let result;
+  try {
+    result = await applySetup(worktree.repoRoot, worktree.path, await planSetup(worktree.repoRoot));
+  } catch (error) {
+    result = { copied: [], linked: [], errors: [error.message] };
+  }
+  const command = await setupCommandFor(worktree.repoRoot);
+  if (command) {
+    const ran = await runSetupCommand(worktree.path, command);
+    result.command = { command, ok: ran.ok, code: ran.code, error: ran.error || null, output: ran.output };
+    if (!ran.ok) console.error(`Worktree setup command failed in ${worktree.path}: ${ran.error || `exit ${ran.code}`}`);
+  }
+  return result;
+}
 
 await Promise.all([stateStore.init(), uploadStore.init(), taskStore.init()]);
 if (stateStore.isFirstRun) {
@@ -880,6 +931,29 @@ async function handleWorkbenchApi(request, response, url) {
     return true;
   }
 
+  // What a new worktree of this project would get, and its setup command.
+  if (url.pathname === "/api/worktree-setup" && (request.method === "GET" || request.method === "POST")) {
+    const body = request.method === "POST" ? await readJson(request) : {};
+    const projectId = body.projectId || url.searchParams.get("projectId");
+    const project = projectById(await catalog(), projectId);
+    if (!project?.path) {
+      json(response, 404, { error: "That project has no folder." });
+      return true;
+    }
+    const info = await gitInfo(project.path);
+    if (!info.isRepo) {
+      json(response, 200, { isRepo: false });
+      return true;
+    }
+    if (request.method === "POST") {
+      const command = String(body.command || "").trim().slice(0, 2000);
+      await saveSetupCommand(info.root, command);
+    }
+    const [plan, command] = await Promise.all([planSetup(info.root), setupCommandFor(info.root)]);
+    json(response, 200, { isRepo: true, repoRoot: info.root, plan, command });
+    return true;
+  }
+
   if (request.method === "GET" && url.pathname === "/api/workspace") {
     const sessionId = url.searchParams.get("sessionId");
     if (sessionId && !isSessionId(sessionId)) {
@@ -1312,6 +1386,10 @@ async function handleApi(request, response, url) {
     if (body.worktree === true && !requestedSessionId) {
       try {
         const worktree = await createWorktree(selectedProject.path, sessionId);
+        // Recorded before setup, so the links are known (and removed safely)
+        // even if setup is interrupted.
+        await taskStore.set(sessionId, { worktree });
+        worktree.setup = await prepareWorktree(worktree);
         await taskStore.set(sessionId, { worktree });
       } catch (error) {
         json(response, 400, { error: `Could not create the worktree: ${error.message}` });

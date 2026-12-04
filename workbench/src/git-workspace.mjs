@@ -4,6 +4,7 @@ import { appendFile, mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { createTwoFilesPatch } from "diff";
+import { removeLinks } from "./worktree-setup.mjs";
 
 /**
  * Git, when a folder happens to be a repository. Nothing here is required:
@@ -191,6 +192,12 @@ export async function mergeWorktree(worktree) {
 
 export async function removeWorktree(worktree, { force = false, deleteBranch = true } = {}) {
   if (existsSync(worktree.path)) {
+    // Links first: git leaves a junction behind, and a delete must never
+    // reach through one into the main folder's packages or toolchain.
+    const problems = await removeLinks(worktree.path, worktree.setup?.linked || []);
+    if (problems.length) {
+      throw new Error(`Did not remove the worktree: ${problems.join("; ")}`);
+    }
     // Windows will not delete a folder another process is still sitting in,
     // and a CLI that was just told to stop can take a moment to go. A failed
     // attempt may have deleted part of the checkout, so retries use --force:

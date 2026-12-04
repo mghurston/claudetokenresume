@@ -31,6 +31,13 @@ anything is still running, it asks first.
   (`<project>/.claude/worktrees/task-xxxxxxxx`, branch `claude/task-xxxxxxxx`)
   so parallel tasks can't collide. It is **off by default**: a task normally
   works straight in your project folder, and projects don't need git at all.
+- **Worktree setup.** A new worktree is missing everything git ignores, so
+  Workbench brings it over: small ignored files such as `.env` are copied
+  (or exactly the ones a `.worktreeinclude` file lists), and big folders
+  such as `node_modules` or a project's own JDK and Android SDK are linked
+  rather than copied. Open "Worktree setup" in the Changes panel to see
+  what a new worktree would get, and to add a command to run in each one
+  (for example `npm ci`).
 - **Changes.** The right-hand panel shows every file the task created, edited
   or deleted, with a diff, compared with how the file was before the task
   touched it. This works in any folder, git or not. You can revert a file, and
@@ -53,6 +60,7 @@ anything is still running, it asks first.
 | `server.mjs` | Local server (from Studio) plus the task, change and file routes |
 | `src/change-tracker.mjs` | Keeps each file's pre-task copy, builds diffs, reverts |
 | `src/git-workspace.mjs` | Worktrees, commit, merge, whole-folder changes |
+| `src/worktree-setup.mjs` | What a new worktree gets: copied files, linked folders, setup command |
 | `src/file-tree.mjs` | Read-only file listing and preview, confined to the task folder |
 | `src/task-store.mjs` | Which task has which worktree |
 | `public/workbench.js` / `.css` | Task list, review panel, files, terminal |
