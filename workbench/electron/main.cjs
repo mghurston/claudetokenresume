@@ -377,18 +377,20 @@ function describeStatus(status) {
   return parts.length ? parts.join(", ") : "Idle";
 }
 
+function trayMenu() {
+  return Menu.buildFromTemplate([
+    { label: `Show ${APP_NAME}`, click: showWindow },
+    { label: describeStatus(lastStatus), enabled: false },
+    { type: "separator" },
+    { label: "Open log", click: () => shell.openPath(LOG_FILE) },
+    { label: "Quit", click: () => requestQuit() },
+  ]);
+}
+
 function refreshTray() {
   if (!tray) return;
   tray.setToolTip(`${APP_NAME}: ${describeStatus(lastStatus)}`);
-  tray.setContextMenu(
-    Menu.buildFromTemplate([
-      { label: `Show ${APP_NAME}`, click: showWindow },
-      { label: describeStatus(lastStatus), enabled: false },
-      { type: "separator" },
-      { label: "Open log", click: () => shell.openPath(LOG_FILE) },
-      { label: "Quit", click: () => requestQuit() },
-    ]),
-  );
+  tray.setContextMenu(trayMenu());
 }
 
 async function pollStatus() {
@@ -584,6 +586,30 @@ function registerIpc() {
   });
 }
 
+/**
+ * For scripts/e2e-desktop.mjs only, and only in the hidden test mode. The
+ * tray and native dialogs are drawn by the OS, where the test's browser
+ * automation cannot click, so the test reaches the same menu items and the
+ * same window through these instead. Nothing here exists in normal use.
+ */
+function exposeTestHooks() {
+  if (!HEADLESS) return;
+  global.workbenchTestHooks = {
+    trayItems: () => trayMenu().items.map((item) => ({ label: item.label, enabled: item.enabled })),
+    clickTrayItem: (label) => {
+      const item = trayMenu().items.find((candidate) => candidate.label === label);
+      if (!item) throw new Error(`No tray item "${label}"`);
+      item.click();
+    },
+    pollStatus: () => pollStatus().then(() => lastStatus),
+    serverPid: () => serverProcess?.pid ?? null,
+    windowState: () => ({
+      exists: Boolean(mainWindow && !mainWindow.isDestroyed()),
+      visible: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()),
+    }),
+  };
+}
+
 // ---------------------------------------------------------------------------
 
 app.on("before-quit", (event) => {
@@ -624,6 +650,7 @@ app.whenReady().then(async () => {
     ]),
   );
   registerIpc();
+  exposeTestHooks();
   createTray();
   try {
     await startServer();

@@ -41,6 +41,9 @@ function check(name, ok, detail = "") {
 }
 
 let app;
+let page = null;
+const within = (promise, ms) =>
+  Promise.race([promise, new Promise((resolve) => setTimeout(resolve, ms))]);
 try {
   app = await electron.launch({
     args: [root],
@@ -53,7 +56,7 @@ try {
     },
     timeout: 60000,
   });
-  const page = await app.firstWindow();
+  page = await app.firstWindow();
   page.on("pageerror", (error) => console.log(`page error: ${error.message}`));
   await page.waitForSelector("#statusDot.connected", { timeout: 60000 });
   check("app boots and signs itself in", true);
@@ -237,16 +240,118 @@ try {
   const doneRows = await page.locator(".task-row.status-done").count();
   check("the one not being viewed is marked Done", doneRows >= 1, `${doneRows} done`);
   if (screens) await page.screenshot({ path: path.join(screens, "parallel.png") });
+
+  // ---- The OS-drawn parts: tray menu, close-to-tray, native quit dialog.
+  // Playwright cannot click those, so these go through the shell's test hooks
+  // (electron/main.cjs, hidden test mode only) which call the same menu items
+  // and replace the native dialog with a recorder that answers for us.
+  const hooks = (fn, arg) => app.evaluate(fn, arg);
+  const sectionStart = new Date();
+
+  await page.click(`[data-new-project="${projectId}"]`);
+  await page.waitForSelector("#messageInput:not([disabled])");
+  await page.fill(
+    "#messageInput",
+    "Use the Bash tool to run exactly this command: sleep 40. Then reply with the single word DONE.",
+  );
+  await page.click("#sendButton");
+  await page.waitForSelector(".task-row.status-working", { timeout: 30000 });
+
+  const status = await hooks(() => global.workbenchTestHooks.pollStatus());
+  const trayItems = await hooks(() => global.workbenchTestHooks.trayItems());
+  const statusItem = trayItems.find((item) => item.enabled === false && item.label);
+  check(
+    "tray menu shows the running task",
+    status.running === 1 && /1 working/.test(statusItem?.label || ""),
+    statusItem?.label,
+  );
+
+  // Make the window "shown" without putting anything on screen, then close it.
+  await hooks(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    win.setOpacity(0);
+    win.showInactive();
+  });
+  const shown = await hooks(() => global.workbenchTestHooks.windowState());
+  await hooks(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+  await page.waitForTimeout(1500);
+  const afterClose = await hooks(() => global.workbenchTestHooks.windowState());
+  const stillWorking = await hooks(() => global.workbenchTestHooks.pollStatus());
+  check(
+    "closing the window hides it and the task keeps running",
+    shown.visible && afterClose.exists && !afterClose.visible && stillWorking.running === 1,
+    JSON.stringify({ shown, afterClose, running: stillWorking.running }),
+  );
+
+  // Quit from the tray while working: the native dialog must ask. Cancel first.
+  const serverPid = await hooks(() => global.workbenchTestHooks.serverPid());
+  await hooks(({ dialog }, answer) => {
+    global.dialogsSeen = [];
+    dialog.showMessageBox = async (...args) => {
+      global.dialogsSeen.push(args.find((value) => value && value.buttons));
+      return { response: answer };
+    };
+  }, 1);
+  await hooks(() => global.workbenchTestHooks.clickTrayItem("Quit"));
+  await page.waitForTimeout(2500);
+  const asked = await hooks(() => global.dialogsSeen);
+  const aliveAfterCancel = await hooks(() => global.workbenchTestHooks.pollStatus());
+  check(
+    "tray Quit while working asks first, and Cancel keeps everything running",
+    asked.length === 1 &&
+      /working/.test(asked[0]?.detail || "") &&
+      aliveAfterCancel.running === 1 &&
+      (await hooks(() => global.workbenchTestHooks.serverPid())) === serverPid,
+    asked[0]?.detail?.split("\n")[0],
+  );
+
+  // Now confirm: the app exits, the server goes with it, nothing is orphaned.
+  await hooks(({ dialog }) => {
+    dialog.showMessageBox = async (...args) => {
+      global.dialogsSeen.push(args.find((value) => value && value.buttons));
+      return { response: 0 };
+    };
+  });
+  const exited = new Promise((resolve) => app.once("close", () => resolve(true)));
+  await hooks(() => global.workbenchTestHooks.clickTrayItem("Quit")).catch(() => {});
+  const didExit = await within(exited, 30000);
+  let serverGone = true;
+  try {
+    process.kill(serverPid, 0);
+    serverGone = false;
+  } catch {
+    serverGone = true;
+  }
+  check("confirming Quit exits the app and stops the server", didExit === true && serverGone);
+  if (process.platform === "win32") {
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    // Anything node/claude/cmd started since this section began and still
+    // alive is an orphan of the quit (the CLI or the MCP servers it spawned).
+    const since = sectionStart.toISOString();
+    const leftovers = execFileSync(
+      "powershell",
+      [
+        "-NoProfile",
+        "-Command",
+        `(Get-CimInstance Win32_Process | Where-Object { $_.CreationDate -gt [datetime]'${since}' -and $_.Name -match '^(node|claude|cmd|electron)\\.exe$' -and $_.ProcessId -ne ${process.pid} }).Count`,
+      ],
+      { encoding: "utf8" },
+    ).trim();
+    check("quitting mid-task leaves no processes behind", leftovers === "0", `${leftovers} left`);
+  }
+  app = null;
 } catch (error) {
   check("run completed", false, error.message.split("\n")[0]);
 } finally {
   // Quit through the shell's own path so it stops the server and the
   // terminals; killing Electron outright would orphan the server process.
-  const closed = app ? new Promise((resolve) => app.once("close", resolve)) : null;
-  const page = app ? await app.firstWindow().catch(() => null) : null;
-  await page?.evaluate(() => window.desktop.quit()).catch(() => {});
-  await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, 15000))]);
-  await app?.close().catch(() => {});
+  // Every step is bounded: a cleanup that waits forever hides the result.
+  if (app) {
+    const closed = new Promise((resolve) => app.once("close", resolve));
+    await within(page?.evaluate(() => window.desktop.quit()).catch(() => {}), 15000);
+    await within(closed, 15000);
+    await within(app.close().catch(() => {}), 10000);
+  }
   try {
     rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
   } catch {
