@@ -452,13 +452,19 @@ Studio is left in place and still works; the two use separate data folders
 (`~/.claude-cli-studio` vs `~/.claude-workbench`), so both can run at once.
 
 - **Electron shell, same server.** `electron/main.cjs` picks a free port
-  (from 4180), mints both tokens itself, and runs `server.mjs` as a child under
-  Electron's own Node (`ELECTRON_RUN_AS_NODE=1`, `CLAUDE_WORKBENCH_DESKTOP=1`).
+  (from 4180), mints both tokens itself, and runs `server.mjs` with
+  `utilityProcess.fork` (`CLAUDE_WORKBENCH_DESKTOP=1`). Not `ELECTRON_RUN_AS_NODE`:
+  a shipped build should turn the RunAsNode fuse off, per Electron's security
+  guide. Verified working on a copy of Electron with that fuse off.
   Because the shell holds the session token, it can call the API itself: the
   tray status and the quit check use `GET /api/status`. In desktop mode the
   server never opens a browser, never prompts about a busy port (it exits 3
   and the shell picks another), and Restart exits 75, which the shell respawns
   on the same port with the same tokens so the page just reconnects.
+- **A reload or a page crash closes that page's terminals.** Shells are
+  tracked per page (`terminalOwners`); without that each reload left a hidden
+  PowerShell running. A crashed page reloads itself (three in a minute asks
+  instead). Both are e2e checks that fail with the fix removed.
 - **Closing the window hides it; Quit quits.** Tasks, parked turns and the
   watch keep running in the tray. Every way of quitting (tray, menu, Cmd+Q,
   the sidebar button) goes through `requestQuit`, which asks when something is

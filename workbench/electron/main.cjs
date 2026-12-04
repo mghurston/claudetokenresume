@@ -15,8 +15,9 @@ const {
   ipcMain,
   nativeImage,
   shell,
+  utilityProcess,
 } = require("electron");
-const { spawn, execFileSync } = require("node:child_process");
+const { execFileSync } = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const net = require("node:net");
@@ -55,6 +56,10 @@ let trayHintShown = false;
 let statusTimer = null;
 let lastStatus = { running: 0, queued: 0, permissions: 0 };
 const terminals = new Map();
+// Which page (webContents id) opened each terminal, so a reload or a crash
+// can close that page's shells instead of leaving them running unseen.
+const terminalOwners = new Map();
+const recentCrashes = [];
 
 if (!app.requestSingleInstanceLock()) {
   // A second launch just brings the first one forward. Two shells would mean
@@ -150,13 +155,16 @@ async function startServer({ keepPort = false } = {}) {
     serverPort = await findFreePort(FIRST_PORT);
   }
   fs.mkdirSync(DATA_DIRECTORY, { recursive: true });
-  const logFd = fs.openSync(LOG_FILE, "a");
-  const child = spawn(process.execPath, [path.join(APP_DIRECTORY, "server.mjs")], {
+  // A utility process, not `electron.exe` re-run as plain Node: that needs
+  // the RunAsNode switch, which Electron's security guide says to turn off in
+  // a shipped app because it lets anyone reuse the binary to run any script.
+  const child = utilityProcess.fork(path.join(APP_DIRECTORY, "server.mjs"), [], {
     cwd: APP_DIRECTORY,
+    serviceName: "Claude Workbench server",
+    stdio: "pipe",
     env: {
       ...process.env,
       PATH: PATH_VALUE,
-      ELECTRON_RUN_AS_NODE: "1",
       NODE_NO_WARNINGS: "1",
       CLAUDE_WORKBENCH_DESKTOP: "1",
       CLAUDE_STUDIO_PORT: String(serverPort),
@@ -167,17 +175,18 @@ async function startServer({ keepPort = false } = {}) {
       // The window's lifetime is the shell's business now, not the server's.
       CLAUDE_STUDIO_KEEP_ALIVE: "1",
     },
-    stdio: ["ignore", logFd, logFd],
-    windowsHide: true,
   });
-  fs.closeSync(logFd);
+  const logStream = fs.createWriteStream(LOG_FILE, { flags: "a" });
+  child.stdout?.pipe(logStream, { end: false });
+  child.stderr?.pipe(logStream, { end: false });
+  child.once("exit", () => setTimeout(() => logStream.end(), 200));
   serverProcess = child;
   log(`server started (pid ${child.pid}, port ${serverPort})`);
 
-  child.on("exit", (code, signal) => {
+  child.on("exit", (code) => {
     if (serverProcess !== child) return;
     serverProcess = null;
-    log(`server exited (code ${code}, signal ${signal})`);
+    log(`server exited (code ${code})`);
     if (quitting) return;
     if (code === RESTART_EXIT_CODE) {
       // The Restart button. Same port and tokens, so the page reconnects itself.
@@ -188,7 +197,7 @@ async function startServer({ keepPort = false } = {}) {
       startServer().then(loadApp).catch((error) => serverFailed(error.message));
       return;
     }
-    serverFailed(`It exited with code ${code ?? signal}.`);
+    serverFailed(`It exited with code ${code}.`);
   });
 
   if (!(await waitForServer())) {
@@ -346,6 +355,18 @@ function createWindow() {
   // reload must not be silently blocked.
   mainWindow.webContents.on("will-prevent-unload", (event) => event.preventDefault());
 
+  // A reload gives the page a fresh start with no terminals on screen, so the
+  // shells the old page opened are closed rather than left running hidden.
+  const contentsId = mainWindow.webContents.id;
+  mainWindow.webContents.on("did-navigate", () => killTerminals(contentsId));
+  mainWindow.webContents.on("destroyed", () => killTerminals(contentsId));
+  mainWindow.webContents.on("render-process-gone", (_event, details) => {
+    killTerminals(contentsId);
+    if (details.reason === "clean-exit" || quitting) return;
+    log(`page process gone (${details.reason}, exit ${details.exitCode})`);
+    recoverFromCrash();
+  });
+
   mainWindow.on("close", (event) => {
     saveWindowState();
     if (quitting) return;
@@ -431,15 +452,46 @@ async function stopServer() {
   if (timedOut) child.kill();
 }
 
-function killTerminals() {
-  for (const terminal of terminals.values()) {
+/** Closes every terminal, or only those opened by one page. */
+function killTerminals(ownerId) {
+  for (const [id, terminal] of terminals) {
+    if (ownerId !== undefined && terminalOwners.get(id) !== ownerId) continue;
     try {
       terminal.kill();
     } catch {
       // Already gone.
     }
+    terminals.delete(id);
+    terminalOwners.delete(id);
   }
-  terminals.clear();
+}
+
+/**
+ * The page crashed. Reload it, since the server and the tasks are untouched
+ * and the page reconnects to them. Three crashes in a minute means reloading
+ * is not helping, so ask instead of looping.
+ */
+async function recoverFromCrash() {
+  const now = Date.now();
+  recentCrashes.push(now);
+  while (recentCrashes.length && now - recentCrashes[0] > 60_000) recentCrashes.shift();
+  if (recentCrashes.length < 3) {
+    setTimeout(loadApp, 500);
+    return;
+  }
+  recentCrashes.length = 0;
+  const { response } = await dialog.showMessageBox(mainWindow ?? undefined, {
+    type: "error",
+    title: APP_NAME,
+    message: "The Claude Workbench window keeps crashing.",
+    detail: `Your tasks are still running. Details are in ${LOG_FILE}`,
+    buttons: ["Reload", "Open the log", "Quit"],
+    defaultId: 0,
+    cancelId: 0,
+  });
+  if (response === 1) shell.openPath(LOG_FILE);
+  if (response === 2) requestQuit();
+  else loadApp();
 }
 
 /**
@@ -557,12 +609,14 @@ function registerIpc() {
     });
     const id = crypto.randomUUID();
     terminals.set(id, terminal);
+    terminalOwners.set(id, event.sender.id);
     const sender = event.sender;
     terminal.onData((data) => {
       if (!sender.isDestroyed()) sender.send("term:data", id, data);
     });
     terminal.onExit(({ exitCode }) => {
       terminals.delete(id);
+      terminalOwners.delete(id);
       if (!sender.isDestroyed()) sender.send("term:exit", id, exitCode);
     });
     return { id, shell: file, cwd };
@@ -578,6 +632,7 @@ function registerIpc() {
   on("term:kill", (_event, id) => {
     const terminal = terminals.get(id);
     terminals.delete(id);
+    terminalOwners.delete(id);
     try {
       terminal?.kill();
     } catch {

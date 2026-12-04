@@ -252,6 +252,44 @@ try {
   // (electron/main.cjs, hidden test mode only) which call the same menu items
   // and replace the native dialog with a recorder that answers for us.
   const hooks = (fn, arg) => app.evaluate(fn, arg);
+
+  // ---- A reload must close the shells the old page opened.
+  const terminalShellPid = async () => {
+    // One terminal per folder: open the panel if it is closed, then use the
+    // terminal that is showing.
+    if (await page.locator("#terminalPanel.hidden").count()) await page.click("#terminalToggle");
+    await page.waitForSelector(".terminal-instance:visible", { timeout: 20000 });
+    await page.waitForTimeout(3000);
+    await page.click(".terminal-instance:visible");
+    await page.keyboard.type("echo WBPID-$PID-END");
+    await page.keyboard.press("Enter");
+    for (let i = 0; i < 40; i += 1) {
+      await page.waitForTimeout(500);
+      const text = await page.locator(".terminal-instance:visible").innerText().catch(() => "");
+      const match = text.match(/WBPID-([0-9]+)-END/);
+      if (match) return Number(match[1]);
+    }
+    return null;
+  };
+  const isAlive = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const firstShell = await terminalShellPid();
+  await page.reload();
+  await page.waitForSelector("#statusDot.connected", { timeout: 30000 });
+  const secondShell = await terminalShellPid();
+  await page.waitForTimeout(1500);
+  check(
+    "reloading the page closes the old page's terminal shell",
+    firstShell && secondShell && !isAlive(firstShell) && isAlive(secondShell),
+    JSON.stringify({ old: firstShell && isAlive(firstShell), current: secondShell && isAlive(secondShell) }),
+  );
+  if (!(await page.locator("#terminalPanel.hidden").count())) await page.click("#terminalToggle");
   const sectionStart = new Date();
 
   await page.click(`[data-new-project="${projectId}"]`);
@@ -289,6 +327,29 @@ try {
     JSON.stringify({ shown, afterClose, running: stillWorking.running }),
   );
 
+  // ---- A crashed page comes back on its own, and the task is unaffected.
+  // Playwright's page handle dies with the crash, so this talks to the page
+  // through the main process from here on.
+  await hooks(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].webContents.forcefullyCrashRenderer(),
+  );
+  let recovered = false;
+  for (let i = 0; i < 40 && !recovered; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    recovered = await hooks(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0]
+        .webContents.executeJavaScript("Boolean(document.querySelector('#statusDot.connected'))")
+        .catch(() => false),
+    );
+  }
+  const afterCrash = await hooks(() => global.workbenchTestHooks.pollStatus());
+  check(
+    "a crashed page reloads itself and the task keeps running",
+    recovered && afterCrash.running === 1,
+    JSON.stringify({ recovered, running: afterCrash.running }),
+  );
+  page = null;
+
   // Quit from the tray while working: the native dialog must ask. Cancel first.
   const serverPid = await hooks(() => global.workbenchTestHooks.serverPid());
   await hooks(({ dialog }, answer) => {
@@ -299,7 +360,7 @@ try {
     };
   }, 1);
   await hooks(() => global.workbenchTestHooks.clickTrayItem("Quit"));
-  await page.waitForTimeout(2500);
+  await new Promise((resolve) => setTimeout(resolve, 2500));
   const asked = await hooks(() => global.dialogsSeen);
   const aliveAfterCancel = await hooks(() => global.workbenchTestHooks.pollStatus());
   check(
