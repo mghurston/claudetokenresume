@@ -196,6 +196,12 @@ try {
     { timeout: 20000 },
   );
   check("commit lands on the task branch", true);
+  // Answer Merge/Remove inside the page. A real confirm() is a native
+  // window that Windows draws even when the app is hidden, and one reached
+  // the desktop during a run. The listener stays as a backup.
+  await page.evaluate(() => {
+    window.confirm = () => true;
+  });
   page.on("dialog", (dialog) => dialog.accept());
   await page.click("#mergeButton");
   await page.waitForTimeout(3000);
