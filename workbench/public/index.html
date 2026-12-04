@@ -1,0 +1,621 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta
+      name="description"
+      content="A local visual workspace for Claude Code CLI conversations."
+    >
+    <title>Claude Workbench</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/styles.css">
+    <link rel="stylesheet" href="/vendor/xterm.css">
+    <link rel="stylesheet" href="/workbench.css">
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar" id="sidebar" aria-label="Session history">
+        <header class="sidebar-header">
+          <div class="brand">
+            <span class="brand-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24" role="img">
+                <path d="M12 2.6 4.2 19.4h3.3l1.6-3.7h5.8l1.6 3.7h3.3L12 2.6Zm-1.7 10.2L12 8.6l1.7 4.2h-3.4Z"/>
+              </svg>
+            </span>
+            <span>
+              <strong>Claude Workbench</strong>
+              <small>Parallel Claude Code tasks</small>
+            </span>
+          </div>
+          <button class="icon-button mobile-only" id="closeSidebarButton" aria-label="Close sidebar">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m6 6 12 12M18 6 6 18"/>
+            </svg>
+          </button>
+        </header>
+
+        <button class="new-chat-button" id="newChatButton">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 5v14M5 12h14"/>
+          </svg>
+          New chat
+          <span class="shortcut">⌘ N</span>
+        </button>
+
+        <button class="scan-local-button" id="scanLocalButton">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 6h7l2 2h9v11H3V6Z"/>
+            <circle cx="15.5" cy="13.5" r="2.5"/>
+            <path d="m17.4 15.4 2.1 2.1"/>
+          </svg>
+          Scan local
+          <span>Find history by folder</span>
+        </button>
+
+        <label class="search-box">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="11" cy="11" r="6.5"/>
+            <path d="m16 16 4 4"/>
+          </svg>
+          <input id="sessionSearch" type="search" placeholder="Search sessions">
+          <kbd>⌘K</kbd>
+        </label>
+
+        <div class="sidebar-section-title task-title hidden" id="taskTitle">
+          <span>Active tasks</span>
+        </div>
+        <div class="task-list hidden" id="taskList" aria-label="Active tasks"></div>
+
+        <div class="sidebar-section-title">
+          <span>Projects &amp; sessions</span>
+          <button class="icon-button subtle" id="addProjectButton" aria-label="Add project">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 5v14M5 12h14"/>
+            </svg>
+          </button>
+        </div>
+
+        <nav class="session-nav" id="sessionNav">
+          <div class="sidebar-loading">
+            <span></span>
+            <span></span>
+            <span></span>
+          </div>
+        </nav>
+
+        <button class="limit-meter" id="limitMeter" type="button" title="Show usage detail">
+          <div class="limit-row">
+            <span class="limit-label" id="limitLabel">Usage</span>
+            <span class="limit-value" id="limitValue"></span>
+          </div>
+          <div class="limit-bar"><span id="limitBar"></span></div>
+          <small class="limit-detail" id="limitDetail"></small>
+        </button>
+
+        <footer class="sidebar-footer">
+          <div class="connection-row">
+            <span class="status-dot" id="statusDot"></span>
+            <span>
+              <strong id="connectionLabel">Connecting to Claude Code…</strong>
+              <small id="connectionDetail">Localhost only</small>
+            </span>
+          </div>
+          <button class="icon-button" id="restartButton" aria-label="Restart Workbench" title="Restart Workbench">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M20 12a8 8 0 1 1-2.3-5.6"/>
+              <path d="M20 4v4.5h-4.5"/>
+            </svg>
+          </button>
+          <button class="icon-button" id="alertsButton" aria-pressed="true" aria-label="Alerts">
+            <svg class="bell-on" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/>
+              <path d="M10.3 21a2 2 0 0 0 3.4 0"/>
+            </svg>
+            <svg class="bell-off" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M18 8a6 6 0 0 0-9.3-5"/>
+              <path d="M6 8c0 7-3 7-3 9h13"/>
+              <path d="M10.3 21a2 2 0 0 0 3.4 0"/>
+              <path d="M3 3l18 18"/>
+            </svg>
+          </button>
+          <button class="quit-button" id="quitButton" title="Stop Workbench's server">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 3v9"/>
+              <path d="M18.4 6.6a9 9 0 1 1-12.8 0"/>
+            </svg>
+            <span>Quit</span>
+          </button>
+          <button class="icon-button" id="themeButton" aria-label="Toggle theme">
+            <svg class="sun-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="3.5"/>
+              <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>
+            </svg>
+          </button>
+        </footer>
+        <div
+          class="sidebar-resizer"
+          id="sidebarResizer"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize sidebar"
+          tabindex="0"
+          title="Drag to resize · double-click to reset"
+        ></div>
+      </aside>
+
+      <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+
+      <main class="main-pane">
+        <header class="topbar">
+          <button class="icon-button mobile-only" id="openSidebarButton" aria-label="Open sidebar">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 7h16M4 12h16M4 17h16"/>
+            </svg>
+          </button>
+          <div class="conversation-heading">
+            <div class="heading-line">
+              <span class="project-pill" id="activeProjectPill">General</span>
+              <a
+                class="repo-link hidden"
+                id="activeRepoLink"
+                href="#"
+                target="_blank"
+                rel="noreferrer"
+                aria-label="Open repository"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.9c-2.8.6-3.4-1.2-3.4-1.2-.5-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 0 1.6 1 1.6 1 .9 1.6 2.4 1.1 2.9.9.1-.7.4-1.1.7-1.3-2.2-.3-4.6-1.1-4.6-5A3.9 3.9 0 0 1 6.8 8c-.1-.3-.5-1.3.1-2.7 0 0 .9-.3 2.8 1.1A9.7 9.7 0 0 1 12 6.1c.8 0 1.6.1 2.4.3 1.9-1.4 2.8-1.1 2.8-1.1.6 1.4.2 2.4.1 2.7a3.9 3.9 0 0 1 1 2.7c0 3.9-2.4 4.7-4.6 5 .4.3.7 1 .7 2v3c0 .3.2.6.7.5A10 10 0 0 0 12 2Z"/>
+                </svg>
+                Repo
+              </a>
+              <span class="branch-pill hidden" id="taskBranch" title="This task runs in its own worktree"></span>
+            </div>
+            <h1 id="conversationTitle">New chat</h1>
+          </div>
+          <div class="topbar-actions">
+            <button class="icon-button panel-toggle" id="terminalToggle" aria-pressed="false" title="Terminal (Ctrl+`)">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="16" rx="2"/>
+                <path d="m7 9 3 3-3 3M12 15h5"/>
+              </svg>
+            </button>
+            <button class="icon-button panel-toggle" id="inspectorToggle" aria-pressed="false" title="Changes and files (Ctrl+Shift+E)">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="16" rx="2"/>
+                <path d="M14 4v16"/>
+              </svg>
+            </button>
+            <select class="project-select" id="projectSelect" aria-label="Move conversation to project"></select>
+            <button class="icon-button hidden" id="renameButton" aria-label="Rename conversation">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m4 20 4.2-1 10.6-10.6a2 2 0 0 0-2.8-2.8L5.4 16.2 4 20Z"/>
+                <path d="m14.5 7.1 2.8 2.8"/>
+              </svg>
+            </button>
+            <button class="icon-button danger hidden" id="deleteButton" aria-label="Delete conversation">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5"/>
+              </svg>
+            </button>
+          </div>
+        </header>
+
+        <section class="conversation-area" id="conversationArea">
+          <div class="welcome" id="welcome">
+            <div class="welcome-logo" aria-hidden="true">
+              <svg viewBox="0 0 24 24">
+                <path d="M12 2.6 4.2 19.4h3.3l1.6-3.7h5.8l1.6 3.7h3.3L12 2.6Zm-1.7 10.2L12 8.6l1.7 4.2h-3.4Z"/>
+              </svg>
+            </div>
+            <h2>What are we working on?</h2>
+            <p>
+              Same Claude Code login, same CLAUDE.md, same tools and permissions you use in
+              the terminal — with your whole session history one click away.
+            </p>
+            <div class="starter-grid">
+              <button class="starter-card" data-starter="Help me think through an idea before we make any changes.">
+                <span class="starter-icon lavender">✦</span>
+                <strong>Think it through</strong>
+                <small>Explore an idea or make a plan</small>
+              </button>
+              <button class="starter-card" data-starter="Review the attached files and summarize the most important findings.">
+                <span class="starter-icon blue">↥</span>
+                <strong>Review files</strong>
+                <small>Drop several files into one chat</small>
+              </button>
+              <button class="starter-card" data-starter="Help me continue the work in this project. Start by understanding the current state.">
+                <span class="starter-icon green">⌘</span>
+                <strong>Continue a project</strong>
+                <small>Runs in the selected project folder</small>
+              </button>
+            </div>
+          </div>
+
+          <div class="messages hidden" id="messages" aria-live="polite"></div>
+        </section>
+
+        <section class="composer-wrap">
+          <div class="attachment-strip hidden" id="attachmentStrip"></div>
+          <div class="composer" id="composer">
+            <div class="input-stack">
+              <div class="ghost-suggestion hidden" id="ghostSuggestion" aria-hidden="true">
+                <span id="ghostText"></span>
+                <kbd>Tab</kbd>
+              </div>
+              <textarea
+                id="messageInput"
+                rows="1"
+                placeholder="Ask anything, use /commands, or drop several files here…"
+                aria-label="Message"
+              ></textarea>
+            </div>
+            <div class="composer-footer">
+              <div class="composer-controls">
+                <button class="composer-control attach-control" id="attachButton">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="m8.5 12.5 5.8-5.8a3 3 0 0 1 4.2 4.2l-7.1 7.1a5 5 0 0 1-7.1-7.1l7-7"/>
+                  </svg>
+                  Files
+                </button>
+                <input id="fileInput" type="file" multiple hidden>
+                <button
+                  class="composer-control worktree-control hidden"
+                  id="worktreeToggle"
+                  type="button"
+                  aria-pressed="false"
+                  title="Run this new task on its own branch in its own folder, so it can't collide with other tasks. Off: it works directly in the project folder."
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="9" r="2"/>
+                    <path d="M6 7v10M18 11c0 4-6 3-12 6"/>
+                  </svg>
+                  Own worktree
+                </button>
+                <select class="composer-control" id="modeSelect" aria-label="Permission mode"></select>
+                <select class="composer-control model-control" id="modelSelect" aria-label="Model">
+                  <option value="">CLI default model</option>
+                </select>
+                <select class="composer-control" id="effortSelect" aria-label="Effort">
+                  <option value="" selected>Default effort</option>
+                </select>
+                <button
+                  class="composer-control watch-control"
+                  id="watchButton"
+                  aria-pressed="false"
+                  title="Hold this message until the usage window resets, then send it automatically"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="12" r="8.5"/>
+                    <path d="M12 7.5V12l3 1.8"/>
+                  </svg>
+                  Queue for reset
+                </button>
+              </div>
+              <div class="send-controls">
+                <span class="upload-status" id="uploadStatus"></span>
+                <button class="send-button" id="sendButton" aria-label="Send message">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="m5 12 7-7 7 7M12 5v14"/>
+                  </svg>
+                </button>
+                <button class="send-button stop hidden" id="stopButton" aria-label="Stop response">
+                  <span></span>
+                </button>
+              </div>
+            </div>
+          </div>
+          <p class="composer-note" id="composerNote">
+            File edits, commands, and network access still ask for your approval.
+          </p>
+        </section>
+        <div class="terminal-panel hidden" id="terminalPanel">
+          <div class="terminal-resizer" id="terminalResizer" title="Drag to resize"></div>
+          <header class="terminal-header">
+            <span class="terminal-title" id="terminalTitle">Terminal</span>
+            <button class="link-button" type="button" id="terminalNew" title="Start a fresh shell in this folder">New shell</button>
+            <button class="icon-button subtle" type="button" id="terminalClose" aria-label="Hide terminal">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+            </button>
+          </header>
+          <div class="terminal-host" id="terminalHost"></div>
+        </div>
+      </main>
+
+      <aside class="inspector hidden" id="inspector" aria-label="Task details">
+        <div class="inspector-resizer" id="inspectorResizer" title="Drag to resize"></div>
+        <header class="inspector-tabs" role="tablist">
+          <button class="inspector-tab active" type="button" role="tab" data-inspector-tab="changes" id="changesTab">
+            Changes <span class="tab-count hidden" id="changesCount"></span>
+          </button>
+          <button class="inspector-tab" type="button" role="tab" data-inspector-tab="files">Files</button>
+          <button class="icon-button subtle" type="button" id="inspectorRefresh" aria-label="Refresh" title="Refresh">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v4.5h-4.5"/>
+            </svg>
+          </button>
+        </header>
+
+        <section class="inspector-body" id="changesPane">
+          <div class="workspace-card" id="workspaceCard"></div>
+          <div class="scope-switch hidden" id="scopeSwitch" role="group" aria-label="Which changes">
+            <button type="button" class="active" data-scope="task" title="Files this task edited, compared with how they were before it started">This task</button>
+            <button type="button" data-scope="folder" title="Everything git shows as uncommitted in this folder, including changes made by commands">Whole folder</button>
+          </div>
+          <div class="change-list" id="changeList"></div>
+          <form class="commit-box hidden" id="commitBox">
+            <input id="commitMessage" type="text" placeholder="Commit message" autocomplete="off" maxlength="300">
+            <button class="button primary" type="submit" id="commitButton">Commit</button>
+          </form>
+          <div class="worktree-actions hidden" id="worktreeActions">
+            <button class="button secondary" type="button" id="mergeButton">Merge into base</button>
+            <button class="button secondary danger-text" type="button" id="removeWorktreeButton">Remove worktree</button>
+          </div>
+        </section>
+
+        <section class="inspector-body hidden" id="filesPane">
+          <div class="file-root" id="fileRoot"></div>
+          <div class="file-tree" id="fileTree"></div>
+          <div class="file-preview hidden" id="filePreview">
+            <header>
+              <button class="link-button" type="button" id="filePreviewBack">&larr; Files</button>
+              <code id="filePreviewName"></code>
+              <button class="link-button" type="button" id="fileMention" title="Add @path to your message so Claude reads it">Mention</button>
+              <button class="link-button desktop-only" type="button" id="fileOpen" title="Open with the default app">Open</button>
+            </header>
+            <pre id="filePreviewBody"></pre>
+          </div>
+        </section>
+      </aside>
+    </div>
+
+    <div class="drop-overlay hidden" id="dropOverlay">
+      <div>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 16V4M7 9l5-5 5 5M5 14v5h14v-5"/>
+        </svg>
+        <strong>Drop files into this conversation</strong>
+        <span>Up to 12 files, 30 MB combined</span>
+      </div>
+    </div>
+
+    <dialog id="browseDialog" class="studio-dialog">
+      <form method="dialog" id="browseForm">
+        <header>
+          <div>
+            <h2>Choose a folder</h2>
+            <p>Pick a drive, then double-click your way down to the folder you want.</p>
+          </div>
+        </header>
+        <div class="browse-roots" id="browseRoots"></div>
+        <div class="browse-current">
+          <button class="button secondary" type="button" id="browseUp" title="Go up one level">
+            Up
+          </button>
+          <code id="browsePath">Select a drive to start</code>
+        </div>
+        <ul class="browse-list" id="browseList"></ul>
+        <p class="browse-error hidden" id="browseError"></p>
+        <footer>
+          <button class="button secondary" type="button" data-close-dialog>Cancel</button>
+          <button class="button primary" type="submit" id="browseChoose" disabled>
+            Use this folder
+          </button>
+        </footer>
+      </form>
+    </dialog>
+
+    <dialog id="restartDialog" class="studio-dialog compact-dialog">
+      <form method="dialog" id="restartForm">
+        <header>
+          <div>
+            <h2>Restart Workbench?</h2>
+            <p>
+              Workbench&rsquo;s server stops and starts again. Conversations are kept
+              &mdash; they live in <code>~/.claude</code> &mdash; and this tab
+              reconnects on its own.
+            </p>
+          </div>
+        </header>
+        <p class="restart-warning hidden" id="restartWarning"></p>
+        <footer>
+          <button class="button secondary" type="button" data-close-dialog>Cancel</button>
+          <button class="button primary" type="submit" id="restartConfirm">Restart</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <dialog id="usageDialog" class="studio-dialog compact-dialog">
+      <form method="dialog" id="usageForm">
+        <header>
+          <div>
+            <h2>Usage</h2>
+            <p>
+              The same numbers the Claude app&rsquo;s usage panel shows, read from
+              your plan&rsquo;s rate-limit headers.
+            </p>
+          </div>
+        </header>
+
+        <div class="usage-windows" id="usageWindows"></div>
+        <p class="usage-note" id="usageNote"></p>
+
+        <footer>
+          <button class="button secondary" type="button" id="usageRefresh">Refresh</button>
+          <button class="button primary" type="submit">Close</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <dialog id="quitDialog" class="studio-dialog compact-dialog">
+      <form method="dialog" id="quitForm">
+        <header>
+          <div>
+            <h2>Quit Workbench?</h2>
+            <p>
+              Workbench&rsquo;s server stops. Anything Claude is working on right now
+              stops with it. Conversations are kept &mdash; they live in
+              <code>~/.claude</code> &mdash; so starting Workbench again picks them
+              back up.
+            </p>
+          </div>
+        </header>
+        <p class="restart-warning hidden" id="quitWarning"></p>
+        <p class="usage-note">
+          Workbench&rsquo;s log: <code id="quitLogPath">~/.claude-cli-studio/studio.log</code>
+        </p>
+        <footer>
+          <button class="button secondary" type="button" data-close-dialog>Cancel</button>
+          <button class="button primary" type="submit" id="quitConfirm">Quit</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <div class="signin-overlay hidden" id="quitOverlay">
+      <div class="signin-card">
+        <strong>Workbench has stopped.</strong>
+        <p>
+          You can close this tab. To start it again, open Claude Workbench from
+          where you launched it.
+        </p>
+      </div>
+    </div>
+
+    <div class="signin-overlay hidden" id="restartOverlay">
+      <div class="signin-card">
+        <strong>Restarting Workbench&hellip;</strong>
+        <p id="restartStatus">Waiting for the server to come back.</p>
+        <button type="button" class="button primary hidden" id="restartReload">
+          Reload now
+        </button>
+      </div>
+    </div>
+
+    <div class="signin-overlay hidden" id="signinOverlay">
+      <div class="signin-card">
+        <strong>This tab isn&rsquo;t signed in to Workbench</strong>
+        <p id="signinReason">
+          Workbench hands each browser a token when it launches. This one is missing
+          or belongs to an earlier run of the server.
+        </p>
+        <p>
+          Start <strong>Claude Workbench</strong> again &mdash; if the server is still
+          running it will just open a fresh, signed-in tab rather than starting a
+          second copy.
+        </p>
+        <button type="button" class="primary" id="signinRetry">Retry</button>
+      </div>
+    </div>
+
+    <dialog id="permissionDialog" class="studio-dialog">
+      <form method="dialog">
+        <header>
+          <span class="dialog-icon warning">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 3 2.8 19h18.4L12 3Z"/>
+              <path d="M12 9v4M12 16.5v.1"/>
+            </svg>
+          </span>
+          <div>
+            <h2>Claude needs permission</h2>
+            <p id="permissionIntention">Review this action before it runs.</p>
+          </div>
+        </header>
+        <pre class="permission-details" id="permissionDetails"></pre>
+        <label class="feedback-field">
+          Optional guidance if you deny this request
+          <input id="permissionFeedback" type="text" placeholder="Tell Claude what to do differently">
+        </label>
+        <footer>
+          <button class="button secondary" value="cancel" id="denyPermissionButton">Deny</button>
+          <button class="button secondary" value="cancel" id="approveSessionButton">
+            Allow for session
+          </button>
+          <button class="button primary" value="cancel" id="approveOnceButton">Allow once</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <dialog id="renameDialog" class="studio-dialog compact-dialog">
+      <form method="dialog" id="renameForm">
+        <header>
+          <div>
+            <h2>Rename conversation</h2>
+            <p>The new name is saved to the transcript, so <code>claude --resume</code> shows it too.</p>
+          </div>
+        </header>
+        <label class="feedback-field">
+          Name
+          <input id="renameInput" type="text" maxlength="120" autocomplete="off">
+        </label>
+        <footer>
+          <button class="button secondary" type="button" data-close-dialog>Cancel</button>
+          <button class="button primary" type="submit" id="saveRenameButton">Save</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <dialog id="scanDialog" class="studio-dialog compact-dialog">
+      <form method="dialog" id="scanForm">
+        <header>
+          <div>
+            <h2>Scan local Claude Code history</h2>
+            <p>
+              Enter a project folder or parent folder — for example the drive where you keep
+              your repos. Workbench groups the working folders already recorded in your local
+              Claude Code history; it does not recursively read the folder.
+            </p>
+          </div>
+        </header>
+        <label class="feedback-field">
+          Folder path
+          <span class="path-field">
+            <input id="scanPathInput" type="text" autocomplete="off" placeholder="Type a path, or browse…">
+            <button class="button secondary" type="button" data-browse-for="scanPathInput">
+              Browse…
+            </button>
+          </span>
+        </label>
+        <footer>
+          <button class="button secondary" type="button" data-close-dialog>Cancel</button>
+          <button class="button primary" type="submit" id="runScanButton">Scan folder</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <dialog id="projectDialog" class="studio-dialog compact-dialog">
+      <form method="dialog" id="projectForm">
+        <header>
+          <div>
+            <h2>Add a project folder</h2>
+            <p>Folders must live beneath your home workspace or a scanned local folder.</p>
+          </div>
+        </header>
+        <label class="feedback-field">
+          Project name
+          <input id="projectNameInput" type="text" maxlength="80" autocomplete="off">
+        </label>
+        <label class="feedback-field">
+          Folder path
+          <span class="path-field">
+            <input id="projectPathInput" type="text" autocomplete="off" placeholder="Type a path, or browse…">
+            <button class="button secondary" type="button" data-browse-for="projectPathInput">
+              Browse…
+            </button>
+          </span>
+        </label>
+        <label class="feedback-field">
+          Matching keywords <span>(comma-separated, optional)</span>
+          <input id="projectKeywordsInput" type="text" autocomplete="off">
+        </label>
+        <footer>
+          <button class="button secondary" type="button" data-close-dialog>Cancel</button>
+          <button class="button primary" type="submit" id="saveProjectButton">Add project</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <div class="toast-region" id="toastRegion" aria-live="assertive"></div>
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>

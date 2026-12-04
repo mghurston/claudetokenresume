@@ -443,6 +443,54 @@ was guaranteed, and Claude usually stops — the run died of a question that was
 never delivered. A reconnecting tab is re-sent every pending prompt, so waiting
 is the honest answer.
 
+## Claude Workbench (`workbench/`)
+
+The desktop successor to Studio, for Windows and macOS. It started as a copy of
+`claudewebui/` and keeps every Studio rule above (SawCap, the 401 rules,
+permission mode applying immediately, parked turns persisting, and so on).
+Studio is left in place and still works; the two use separate data folders
+(`~/.claude-cli-studio` vs `~/.claude-workbench`), so both can run at once.
+
+- **Electron shell, same server.** `electron/main.cjs` picks a free port
+  (from 4180), mints both tokens itself, and runs `server.mjs` as a child under
+  Electron's own Node (`ELECTRON_RUN_AS_NODE=1`, `CLAUDE_WORKBENCH_DESKTOP=1`).
+  Because the shell holds the session token, it can call the API itself: the
+  tray status and the quit check use `GET /api/status`. In desktop mode the
+  server never opens a browser, never prompts about a busy port (it exits 3
+  and the shell picks another), and Restart exits 75, which the shell respawns
+  on the same port with the same tokens so the page just reconnects.
+- **Closing the window hides it; Quit quits.** Tasks, parked turns and the
+  watch keep running in the tray. Every way of quitting (tray, menu, Cmd+Q,
+  the sidebar button) goes through `requestQuit`, which asks when something is
+  running, then stops the server over HTTP so it can end its `claude`
+  processes. Never kill Electron outright in tests: that orphans the server.
+  `beforeunload`/`pagehide` are skipped when `window.desktop` exists.
+- **Worktrees are opt-in, per new task, off by default.** The user does not
+  want every chat forced onto a git branch, and many projects are not repos.
+  A worktree lives at `<repo>/.claude/worktrees/task-<8>` on branch
+  `claude/task-<8>`, excluded through `.git/info/exclude` (never the user's
+  `.gitignore`). `taskCwd()` is the one place that decides where a task runs.
+  Merge refuses on a dirty worktree or a main folder on another branch, and
+  aborts a conflicted merge so the main folder is untouched. Removing a
+  worktree must `releaseAndWait` first: Windows will not delete a folder the
+  CLI still has as its working directory (verified, that was the bug).
+- **Changes come from a PreToolUse hook, not git.** `onBeforeEdit` records each
+  file's pre-task bytes the first time an edit tool touches it, so the review
+  works in plain folders and stays per-task when tasks share a folder. Shell
+  command edits are invisible to it; the "Whole folder" view (git status/diff)
+  covers those in repos. A task in a shared folder commits only the files it
+  touched.
+- **Terminal runs in the shell process, not the server.** `node-pty` in
+  `main.cjs`, reached through `preload.cjs` IPC; every IPC handler checks the
+  sender is the app's own origin. xterm's files are copied into
+  `public/vendor/` (git-ignored) by `scripts/vendor.mjs` before every start,
+  which also fetches Electron's binary when npm skipped its install step (it
+  did, on this machine). CSP allows inline styles because xterm needs them.
+- **No product names of other tools** in code, docs or commits (see memory).
+
+`npm test` is the unit suite; `npm run e2e` (`scripts/e2e-desktop.mjs`) drives
+the real app in a hidden window through a real Claude turn.
+
 ## Conventions / gotchas
 
 - Pure Windows PowerShell 5.1 + WinForms. **No external modules** (toasts use the

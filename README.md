@@ -11,6 +11,13 @@ limit:
 - **[Claude CLI Studio](claudewebui/)** (`claudewebui/`) — a local, cross-platform
   **web UI** for Claude Code, with the same watch built in. A turn you send while
   capped parks and releases itself into the conversation you already have open.
+- **[Claude Workbench](workbench/)** (`workbench/`) - the newest of the three: a
+  desktop app for Windows and macOS built on Studio. It runs several tasks at
+  once, can give a task its own git worktree (optional, off by default), shows
+  each task's file changes with diffs, and has a file browser and a terminal.
+  Double-click **`Claude Workbench.cmd`** (Windows) or
+  **`Claude Workbench.command`** (macOS). See
+  [`workbench/README.md`](workbench/README.md).
 
 ## Claude Watch
 

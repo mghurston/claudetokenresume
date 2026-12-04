@@ -1,0 +1,269 @@
+// End-to-end: drives the real desktop app (Electron, hidden window) against a
+// real server and a real Claude Code turn. Spends a few cents of tokens, which
+// is why it lives in scripts/ and not test/.
+//
+//   node scripts/e2e-desktop.mjs [--screens <dir>]
+//
+// Covers: the app boots and signs itself in; the terminal runs a real shell in
+// the task folder; a new task with "Own worktree" runs in its own branch and
+// folder; the Changes pane shows exactly what it changed; commit and merge
+// bring it into the project folder; removing the worktree cleans up.
+
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { _electron as electron } from "playwright";
+
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const screensArg = process.argv.indexOf("--screens");
+const screens = screensArg > 0 ? process.argv[screensArg + 1] : null;
+if (screens) mkdirSync(screens, { recursive: true });
+
+const temp = mkdtempSync(path.join(os.tmpdir(), "wb-e2e-"));
+const dataDir = path.join(temp, "data");
+const project = path.join(temp, "demo-project");
+mkdirSync(project);
+const git = (...args) => execFileSync("git", args, { cwd: project, encoding: "utf8" });
+git("init", "-q", "-b", "main");
+git("config", "user.email", "e2e@example.invalid");
+git("config", "user.name", "Workbench E2E");
+git("config", "core.autocrlf", "false");
+writeFileSync(path.join(project, "README.md"), "# Demo\n");
+git("add", ".");
+git("commit", "-q", "-m", "first");
+
+const results = [];
+function check(name, ok, detail = "") {
+  results.push({ name, ok });
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `  (${detail})` : ""}`);
+}
+
+let app;
+try {
+  app = await electron.launch({
+    args: [root],
+    cwd: root,
+    env: {
+      ...process.env,
+      CLAUDE_STUDIO_DATA_DIR: dataDir,
+      CLAUDE_WORKBENCH_HIDDEN: "1",
+      CLAUDE_WORKBENCH_PORT: "4380",
+    },
+    timeout: 60000,
+  });
+  const page = await app.firstWindow();
+  page.on("pageerror", (error) => console.log(`page error: ${error.message}`));
+  await page.waitForSelector("#statusDot.connected", { timeout: 60000 });
+  check("app boots and signs itself in", true);
+  check("desktop bridge is present", await page.evaluate(() => Boolean(window.desktop?.term)));
+
+  // Restart: the server exits 75, the shell respawns it on the same port with
+  // the same tokens, and the page reconnects without a sign-in card.
+  const shellPid = await app.evaluate(() => process.pid);
+  await page.click("#restartButton");
+  // The page reloads itself once the new server answers.
+  await Promise.all([page.waitForEvent("load", { timeout: 60000 }), page.click("#restartConfirm")]);
+  await page.waitForSelector("#statusDot.connected", { timeout: 60000 });
+  check(
+    "Restart brings the server back and stays signed in",
+    (await page.locator("#signinOverlay").isHidden()) && shellPid === (await app.evaluate(() => process.pid)),
+  );
+
+  // Register the temp project through the same API the dialogs use.
+  const call = (url, body) =>
+    page.evaluate(
+      async ([url, body]) => {
+        const token = localStorage.getItem("claude-cli-studio-token");
+        const response = await fetch(url, {
+          method: body ? "POST" : "GET",
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+          body: body ? JSON.stringify(body) : undefined,
+        });
+        return { status: response.status, body: await response.json() };
+      },
+      [url, body],
+    );
+  await call("/api/scans", { path: temp });
+  const added = await call("/api/projects", { name: "Demo Project", path: project });
+  check("project added", added.status === 201, JSON.stringify(added.body));
+  await page.reload();
+  await page.waitForSelector("#statusDot.connected", { timeout: 30000 });
+  const projectId = await page.evaluate(async () => {
+    const token = localStorage.getItem("claude-cli-studio-token");
+    const response = await fetch("/api/bootstrap", { headers: { Authorization: `Bearer ${token}` } });
+    const body = await response.json();
+    return body.projects.find((item) => item.name === "Demo Project")?.id;
+  });
+  await page.click(`[data-new-project="${projectId}"]`);
+
+  // Worktree switch appears for a new task in a git project.
+  await page.waitForSelector("#worktreeToggle:not(.hidden)", { timeout: 15000 });
+  check("worktree switch offered for a git project", true);
+
+  // Terminal: a real shell, in the project folder.
+  await page.click("#terminalToggle");
+  await page.waitForSelector(".xterm-rows", { timeout: 20000 });
+  await page.waitForTimeout(2500);
+  await page.locator(".terminal-instance:not(.hidden) .xterm-helper-textarea").focus();
+  // The marker only exists if the shell actually evaluated the expression;
+  // the typed command line itself never contains it.
+  const command =
+    process.platform === "win32"
+      ? 'echo ("WB_TERM_" + (6*7) + "_OK"); (Get-Location).Path\r'
+      : 'echo "WB_TERM_$((6*7))_OK"; pwd\r';
+  await page.keyboard.type(command);
+  await page.waitForTimeout(2500);
+  const termText = await page.locator(".terminal-instance:not(.hidden) .xterm-rows").innerText();
+  check("terminal runs a shell", termText.includes("WB_TERM_42_OK"));
+  check(
+    "terminal starts in the project folder",
+    termText.toLowerCase().replace(/\\/g, "/").includes(path.basename(project).toLowerCase()),
+  );
+  await page.click("#terminalToggle");
+
+  // A real task in its own worktree.
+  await page.click("#worktreeToggle");
+  await page.selectOption("#modeSelect", "bypassPermissions");
+  await page.fill(
+    "#messageInput",
+    "Create a file named hello.txt in the current directory containing exactly the line: hi from workbench. Do nothing else and do not run any shell commands.",
+  );
+  await page.click("#sendButton");
+  await page.waitForSelector(".task-row.status-working", { timeout: 30000 });
+  check("task shows as Working in the task list", true);
+  const sessionId = await page.evaluate(
+    () => document.querySelector(".task-row")?.dataset.sessionId,
+  );
+  await page.waitForFunction(
+    () => !document.querySelector(".task-row.status-working"),
+    null,
+    { timeout: 240000 },
+  );
+  const worktreePath = path.join(project, ".claude", "worktrees", `task-${sessionId.slice(0, 8)}`);
+  const listed = await page
+    .waitForSelector(
+      `[data-project-id="${projectId}"] .session-item[data-session-id="${sessionId}"]`,
+      { timeout: 20000 },
+    )
+    .then(() => true, () => false);
+  check("worktree task is listed under its project in the sidebar", listed);
+  check("file created inside the worktree", existsSync(path.join(worktreePath, "hello.txt")));
+  check("project folder untouched while the task works", !existsSync(path.join(project, "hello.txt")));
+  check(
+    "branch pill shows the task branch",
+    (await page.textContent("#taskBranch")).trim() === `claude/task-${sessionId.slice(0, 8)}`,
+  );
+
+  // Review pane.
+  if ((await page.getAttribute("#inspectorToggle", "aria-pressed")) !== "true") {
+    await page.click("#inspectorToggle");
+  }
+  await page.click("#inspectorRefresh");
+  await page.waitForSelector(".change-item", { timeout: 20000 });
+  const changeText = await page.locator(".change-item").first().innerText();
+  check("Changes pane lists hello.txt as added", /A\s*hello\.txt/.test(changeText), changeText.replace(/\s+/g, " "));
+  await page.click(".change-item .change-header");
+  await page.waitForSelector(".diff-line.add", { timeout: 5000 });
+  check(
+    "diff shows the added line",
+    (await page.locator(".diff-line.add").first().innerText()).includes("hi from workbench"),
+  );
+  if (screens) await page.screenshot({ path: path.join(screens, "review.png") });
+
+  // Files tab.
+  await page.click('[data-inspector-tab="files"]');
+  await page.waitForSelector(".file-row", { timeout: 10000 });
+  await page.click('.file-row.file:has-text("hello.txt")');
+  await page.waitForFunction(
+    () => document.querySelector("#filePreviewBody")?.textContent.includes("hi from workbench"),
+    null,
+    { timeout: 10000 },
+  );
+  check("file tree previews the task's file", true);
+  await page.click('[data-inspector-tab="changes"]');
+
+  // Commit, merge, remove.
+  await page.fill("#commitMessage", "Add hello.txt");
+  await page.click("#commitButton");
+  await page.waitForFunction(
+    () => /1 commit ahead/.test(document.querySelector("#workspaceCard")?.textContent || ""),
+    null,
+    { timeout: 20000 },
+  );
+  check("commit lands on the task branch", true);
+  page.on("dialog", (dialog) => dialog.accept());
+  await page.click("#mergeButton");
+  await page.waitForTimeout(3000);
+  check(
+    "merge brings the file into the project folder",
+    existsSync(path.join(project, "hello.txt")) &&
+      readFileSync(path.join(project, "hello.txt"), "utf8").includes("hi from workbench"),
+  );
+  await page.click("#removeWorktreeButton");
+  await page.waitForTimeout(4000);
+  const toasts = await page.locator("#toastRegion").innerText();
+  if (toasts.trim()) console.log(`toasts: ${toasts.replace(/\s+/g, " ")}`);
+  check("remove deletes the worktree folder", !existsSync(worktreePath));
+  check(
+    "remove deletes the task branch",
+    git("branch", "--list", `claude/task-${sessionId.slice(0, 8)}`).trim() === "",
+  );
+  if (screens) await page.screenshot({ path: path.join(screens, "after.png") });
+
+  // Two tasks at once, both in the plain project folder (no worktree).
+  for (const word of ["ALPHA", "BRAVO"]) {
+    await page.click(`[data-new-project="${projectId}"]`);
+    await page.waitForSelector("#messageInput:not([disabled])");
+    await page.fill(
+      "#messageInput",
+      `Use the Bash tool to run exactly this command: sleep 20. Then reply with the single word ${word}.`,
+    );
+    await page.click("#sendButton");
+    await page.waitForFunction(
+      (count) => document.querySelectorAll(".task-row.status-working").length >= count,
+      word === "ALPHA" ? 1 : 2,
+      { timeout: 30000 },
+    ).catch(() => {});
+  }
+  const working = await page.locator(".task-row.status-working").count();
+  check("two tasks run at the same time in the task list", working === 2, `${working} working`);
+  await page.waitForFunction(
+    () => !document.querySelector(".task-row.status-working"),
+    null,
+    { timeout: 240000 },
+  );
+  const doneRows = await page.locator(".task-row.status-done").count();
+  check("the one not being viewed is marked Done", doneRows >= 1, `${doneRows} done`);
+  if (screens) await page.screenshot({ path: path.join(screens, "parallel.png") });
+} catch (error) {
+  check("run completed", false, error.message.split("\n")[0]);
+} finally {
+  // Quit through the shell's own path so it stops the server and the
+  // terminals; killing Electron outright would orphan the server process.
+  const closed = app ? new Promise((resolve) => app.once("close", resolve)) : null;
+  const page = app ? await app.firstWindow().catch(() => null) : null;
+  await page?.evaluate(() => window.desktop.quit()).catch(() => {});
+  await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, 15000))]);
+  await app?.close().catch(() => {});
+  try {
+    rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+  } catch {
+    console.log(`(could not delete ${temp})`);
+  }
+  // Claude Code keeps a transcript folder per working directory. These are
+  // this run's, named after its unique temp folder; leaving them would put
+  // test chats in the user's session list.
+  const transcripts = path.join(os.homedir(), ".claude", "projects");
+  const marker = path.basename(temp).replace(/[^A-Za-z0-9]/g, "-");
+  for (const name of (await import("node:fs")).readdirSync(transcripts)) {
+    if (name.includes(marker)) {
+      rmSync(path.join(transcripts, name), { recursive: true, force: true });
+    }
+  }
+}
+
+const failed = results.filter((result) => !result.ok);
+console.log(`\n${results.length - failed.length}/${results.length} checks passed`);
+process.exit(failed.length ? 1 : 0);
