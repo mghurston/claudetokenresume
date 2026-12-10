@@ -167,3 +167,47 @@ test("slugifies project ids", () => {
   assert.equal(slugifyProjectId("  Acme API  "), "acme-api");
   assert.match(slugifyProjectId("***"), /^project-\d+$/);
 });
+
+test("a scanned folder pinned as a project still lists its unmarked subfolders", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "claude-studio-"));
+  const drive = await mkdtemp(path.join(os.tmpdir(), "claude-drive-"));
+  const unmarked = path.join(drive, "notes");
+  await mkdir(unmarked, { recursive: true });
+
+  const catalog = new ProjectCatalog(root);
+  for (const folder of [root, drive, unmarked]) catalog.repoUrlCache.set(folder, null);
+
+  const state = baseState(root, { scanRoots: [root, drive] });
+  state.projects.push({ id: "drive", name: "Drive", path: drive, pinned: true, keywords: [] });
+
+  const projects = await catalog.build(
+    [session("s1", unmarked), session("s2", drive)],
+    state,
+  );
+
+  const own = projects.find((project) => project.path === unmarked);
+  assert.ok(own, "expected the unmarked folder to get its own entry");
+  assert.deepEqual(own.sessions.map((item) => item.id), ["s1"]);
+  const driveProject = projects.find((project) => project.id === "drive");
+  assert.deepEqual(driveProject.sessions.map((item) => item.id), ["s2"]);
+});
+
+test("an unmarked folder inside an ordinary project stays part of it", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "claude-studio-"));
+  const projectPath = path.join(root, "Projects");
+  const inner = path.join(projectPath, "scratch");
+  await mkdir(inner, { recursive: true });
+
+  const catalog = new ProjectCatalog(root);
+  for (const folder of [root, projectPath, inner]) catalog.repoUrlCache.set(folder, null);
+
+  const state = baseState(root);
+  state.projects.push({ id: "work", name: "Work", path: projectPath, pinned: true, keywords: [] });
+
+  const projects = await catalog.build([session("s1", inner)], state);
+  assert.equal(projects.some((project) => project.path === inner), false);
+  assert.deepEqual(
+    projects.find((project) => project.id === "work").sessions.map((item) => item.id),
+    ["s1"],
+  );
+});

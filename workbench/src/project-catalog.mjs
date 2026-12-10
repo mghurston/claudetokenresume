@@ -194,9 +194,15 @@ export class ProjectCatalog {
           (project) => project.id !== "general" && isWithin(project.path, projectPath),
         )
         .sort((left, right) => right.path.length - left.path.length)[0];
+      // A folder inside a configured project is usually just part of it, so it
+      // only gets its own entry if it looks like a project. The exception is
+      // an owner that is itself a scan root (a scanned drive such as G:\ gets
+      // pinned as a project): its child folders are what was scanned for, and
+      // many real projects carry no marker file at all.
       if (
         configuredOwner &&
         configuredOwner.path !== projectPath &&
+        !scanRoots.includes(configuredOwner.path) &&
         !(await looksLikeProjectDirectory(projectPath))
       ) {
         continue;
