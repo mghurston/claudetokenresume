@@ -1,11 +1,12 @@
 # CLAUDE.md
 
-Guidance for working on this repo (Claude Token Resume / "Claude Watch").
+Guidance for working on this repo (Claude Token Resume: Claude Watch, Claude
+CLI Studio and Claude Workbench).
 
 ## What this project is
 
-**Two** tools that solve the same problem — Claude Code stopping at a usage
-limit — sharing one cap-detection model:
+**Three** tools that solve the same problem (Claude Code stopping at a usage
+limit), sharing one cap-detection model:
 
 1. **Claude Watch** (`claude-watch-ui.ps1`) — a small, dependency-free
    **Windows** WinForms utility that waits out the **usage-limit cooldown** and
@@ -17,12 +18,16 @@ limit — sharing one cap-detection model:
 2. **Claude CLI Studio** (`claudewebui/`) — a local, cross-platform **web UI**
    for Claude Code on the Agent SDK, carrying its own copy of the watch. A
    parked turn is released into the conversation already open in the browser.
+3. **Claude Workbench** (`workbench/`): the desktop successor to Studio
+   (Electron, Windows and macOS), built from a copy of `claudewebui/`. Adds
+   parallel tasks, per-task change review, optional worktrees, files and a
+   terminal. See "Claude Workbench" below.
 
 These are personal tools, not libraries. Prioritize: never act surprisingly (no
 runaway autonomous runs), never freeze the UI, and never interfere with the
 user's real interactive Claude Code sessions.
 
-**The audience is not necessarily technical.** Both are launched by
+**The audience is not necessarily technical.** All three are launched by
 double-clicking an icon. Any failure whose only exit is "open a terminal and
 run…" is a bug — see the port-conflict and Restart notes below for the shape of
 the fix that is expected here.
@@ -70,6 +75,8 @@ the fix that is expected here.
 | `logs/` | Generated `resume-*.cmd` launchers — git-ignored, embed the wake prompt |
 | `claudewebui/` | Claude CLI Studio — the web UI, with its own copy of the watch |
 | `Claude Studio.cmd` / `.command` | Double-click launchers for Studio (Windows / macOS) |
+| `workbench/` | Claude Workbench, the desktop app (its own copy of Studio's server) |
+| `Claude Workbench.cmd` / `.command` | Double-click launchers for Workbench (Windows / macOS) |
 | `.gitattributes` | Pins `*.cmd`/`*.bat` to CRLF and `*.command`/`*.sh` to LF |
 
 ## Architecture of the GUI (`claude-watch-ui.ps1`)

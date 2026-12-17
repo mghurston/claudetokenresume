@@ -16,6 +16,9 @@ which takes a few minutes.
 
 From a terminal: `npm install`, then `npm start`.
 
+It needs Node.js 20.10 or newer and Claude Code installed and signed in. The
+app itself (Electron) is downloaded by the first install.
+
 Closing the window hides it. Running tasks, parked messages and the usage
 watch keep going in the background. To stop the app, right-click the tray icon
 (menu-bar icon on macOS) and choose Quit, or use Quit in the sidebar. If
@@ -75,10 +78,16 @@ anything is still running, it asks first.
 | `src/worktree-setup.mjs` | What a new worktree gets: copied files, linked folders, setup command |
 | `src/file-tree.mjs` | Read-only file listing and preview, confined to the task folder |
 | `src/task-store.mjs` | Which task has which worktree |
+| `src/step-insight.mjs` | What a running step is doing, and the latest it can end |
 | `public/workbench.js` / `.css` | Task list, review panel, files, terminal |
 
-Data lives in `~/.claude-workbench` (separate from Studio's), and the log is
-`~/.claude-workbench/workbench.log`.
+The other files in `src/` and `public/` are Studio's, carried over: see
+[`../claudewebui/README.md`](../claudewebui/README.md).
+
+Data lives in `~/.claude-workbench` (separate from Studio's, so both can run at
+once), and the log is `~/.claude-workbench/workbench.log`.
+`CLAUDE_STUDIO_DATA_DIR` moves the data folder, and `CLAUDE_WORKBENCH_PORT`
+sets the first port it tries (default 4180).
 
 ## Tests
 
@@ -88,3 +97,6 @@ Data lives in `~/.claude-workbench` (separate from Studio's), and the log is
 - `node scripts/e2e-accessibility.mjs`: text size keys, color modes, and the
   running-step messages, including a real command stopped at its time limit
   (a few cents).
+- `e2e-conversation.mjs`, `e2e-permission-mode.mjs`, `e2e-queue.mjs` and
+  `e2e-ui.mjs` in `scripts/`: the Studio checks, run against Workbench's
+  server (a few cents each).

@@ -36,7 +36,9 @@ reimplements.
 
 Double-click **`Claude Studio.cmd`** (Windows) or **`Claude Studio.command`**
 (macOS) in the folder above this one. Either one installs dependencies on first
-run, starts the server, and opens your browser.
+run, starts the server, and opens Studio in its own window: Edge, Chrome or
+Brave in app mode, or an ordinary browser tab if none of those is installed.
+Set `CLAUDE_STUDIO_WINDOW=tab` to always get a tab.
 
 **Closing the launcher window does not stop Studio** — it runs in the
 background on purpose, so a stray window close can't kill Claude mid-task.
@@ -69,8 +71,8 @@ npm install
 npm start
 ```
 
-Studio opens an authenticated browser tab at <http://127.0.0.1:4174> and then
-detaches, so the terminal is free. Its output goes to
+Studio opens at <http://127.0.0.1:4174>, already signed in, and then detaches,
+so the terminal is free. Its output goes to
 `~/.claude-cli-studio/studio.log`. Use `npm run server` instead if you want it
 in the foreground with `Ctrl+C` to stop it.
 
@@ -225,7 +227,9 @@ with its own message, each in its own project folder.
 - **One queued turn per conversation.** Queueing again replaces it, so a waking
   session can't fire a backlog.
 - **Cancel any time** from the composer note, or by deleting the conversation.
-- Queued turns live in memory. Restarting the server clears them.
+- Queued turns are saved to `~/.claude-cli-studio/queue.json`, so Quit,
+  Restart or a reboot does not lose them. The file is deleted once nothing is
+  queued.
 
 The sidebar meter shows how much of the 5-hour and weekly windows you have used.
 It reads the rate-limit information Claude Code already reports on any live
@@ -278,6 +282,8 @@ the terminal.
 | `CLAUDE_STUDIO_PORT` | Local HTTP port; defaults to `4174` |
 | `CLAUDE_STUDIO_DATA_DIR` | Studio state and upload directory |
 | `CLAUDE_STUDIO_OPEN=0` | Do not open the browser automatically |
+| `CLAUDE_STUDIO_WINDOW=tab` | Open in an ordinary browser tab instead of an app window |
+| `CLAUDE_STUDIO_KEEP_ALIVE=1` | Keep running when the last Studio window closes |
 | `CLAUDE_STUDIO_TOKEN` | Advanced: fixed launch nonce when browser opening is disabled |
 | `CLAUDE_STUDIO_ON_CONFLICT` | Answer the port-conflict prompt without a console: `open`, `restart`, `port`, or `fail` |
 | `CLAUDE_CODE_PATH` | Claude Code executable used for the version check |
@@ -347,7 +353,9 @@ to a working page once it is up.
 
 | File | Role |
 | --- | --- |
+| `start.mjs` | What `npm start` runs: settles a busy port, starts the server in the background, opens the window |
 | `server.mjs` | HTTP API, SSE event stream, launch-token auth, folder browsing, restart |
+| `src/port-guard.mjs` | Works out whether the program on the port is Studio |
 | `src/claude-bridge.mjs` | Long-lived `query()` per session, streaming input, permissions, `/login` |
 | `src/session-catalog.mjs` | Reads and normalizes Claude Code transcripts |
 | `src/project-catalog.mjs` | Groups sessions into project folders |
@@ -370,7 +378,20 @@ keeps the CLI warm between turns and is the only mode where `interrupt()` and
 npm test
 ```
 
-83 tests covering transcript normalization, permission mapping, project
+89 unit tests covering transcript normalization, permission mapping, project
 grouping, state persistence, attachment conversion, cap classification, the
 parked-turn queue, the account login guards, and the message queue that turns a
-one-shot query into a multi-turn conversation.
+one-shot query into a multi-turn conversation. They spend no tokens.
+
+The scripts in `scripts/` drive a real server, and most of them a real browser,
+through real Claude turns, so they spend a few cents each and are not part of
+`npm test`:
+
+| Script | Covers |
+| --- | --- |
+| `e2e-conversation.mjs` | Send, stream, reload, follow-up, sidebar, search |
+| `e2e-permission-mode.mjs` | Switching permission mode in the middle of a turn |
+| `e2e-queue.mjs` | Parked turns surviving a server crash |
+| `e2e-ui.mjs` | Autopilot, usage dialog, sidebar resizing, alerts, Quit |
+| `e2e-close.mjs` | Closing the window: reloads, parked turns, last window |
+| `e2e-duplicate-windows.mjs` | A second launch not stacking up extra windows |
