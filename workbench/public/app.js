@@ -1764,16 +1764,62 @@ function formatElapsed(ms) {
 }
 
 /**
- * A running step shows a spinner and a live clock. Without it a long command
- * (a search over a whole drive, a build) looked exactly like a frozen app:
- * three still dots and a grey card for a minute and a half.
+ * A running step shows a spinner, a live clock, and once it has run a few
+ * seconds, what it is doing and how long it can take. A clock on its own was
+ * no help: "Running 1m 30s" does not say whether to wait or to press Stop.
+ * The server works out the note and the limits (src/step-insight.mjs); this
+ * only turns them into sentences against the current time.
  */
+const STEP_NOTE_AFTER_MS = 5000;
+const STEP_SLOW_AFTER_MS = 60000;
+
+function clockTime(ms) {
+  return new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
+}
+
+function durationWords(ms) {
+  const minutes = ms / 60000;
+  if (minutes >= 1 && Number.isInteger(minutes)) return `${minutes}-minute`;
+  return formatElapsed(ms);
+}
+
+function stepNote(insight, started, elapsed) {
+  const lines = [];
+  if (insight.note) lines.push(insight.note);
+  let progress = null;
+  if (insight.expectedMs) {
+    lines.push(`Should finish at about ${clockTime(started + insight.expectedMs)}.`);
+    progress = elapsed / insight.expectedMs;
+  } else if (insight.limitMs) {
+    lines.push(
+      `There is no way to know exactly how long it will take, but it cannot run past ${clockTime(started + insight.limitMs)}: ` +
+        `Claude Code stops a command at its ${durationWords(insight.limitMs)} limit and Claude tries another way.`,
+    );
+    progress = elapsed / insight.limitMs;
+  }
+  if (elapsed >= STEP_SLOW_AFTER_MS) {
+    lines.push("Taking a while. To end it now, press the red Stop button. Your conversation is kept.");
+  }
+  return { text: lines.join(" "), progress };
+}
+
 function updateRunningActivities() {
   const now = Date.now();
   for (const activity of document.querySelectorAll(".activity-card.running")) {
     const started = Number(activity.dataset.startedAt) || now;
+    const elapsed = now - started;
     const status = activity.querySelector(".activity-status");
-    if (status) status.textContent = `Running ${formatElapsed(now - started)}`;
+    if (status) status.textContent = `Running ${formatElapsed(elapsed)}`;
+
+    const note = activity.querySelector(".activity-note");
+    const insight = activity.insight;
+    if (!note || !insight || elapsed < STEP_NOTE_AFTER_MS) continue;
+    const { text, progress } = stepNote(insight, started, elapsed);
+    note.hidden = false;
+    note.querySelector(".activity-note-text").textContent = text;
+    const bar = note.querySelector(".activity-progress");
+    bar.hidden = progress === null;
+    if (progress !== null) bar.value = Math.min(1, progress);
   }
 }
 setInterval(updateRunningActivities, 1000);
@@ -1784,11 +1830,13 @@ function settleRunningActivities(label = "Stopped") {
     activity.classList.remove("running");
     const status = activity.querySelector(".activity-status");
     if (status) status.textContent = label;
+    const note = activity.querySelector(".activity-note");
+    if (note) note.hidden = true;
   }
 }
 
 function renderToolStart(event) {
-  const { toolCallId, name, detail } = event.data || {};
+  const { toolCallId, name, detail, insight } = event.data || {};
   const activityId = toolCallId || event.id;
   let activity = state.activities.get(activityId);
 
@@ -1798,11 +1846,27 @@ function renderToolStart(event) {
     const started = Date.parse(event.timestamp || "");
     activity.dataset.startedAt = String(Number.isFinite(started) ? started : Date.now());
     activity.append(iconNode("tool"));
+    const main = document.createElement("div");
+    main.className = "activity-main";
     const label = document.createElement("span");
     label.className = "activity-label";
+    const command = document.createElement("span");
+    command.className = "activity-command";
+    const note = document.createElement("div");
+    note.className = "activity-note";
+    note.hidden = true;
+    note.setAttribute("role", "status");
+    const noteText = document.createElement("span");
+    noteText.className = "activity-note-text";
+    const bar = document.createElement("progress");
+    bar.className = "activity-progress";
+    bar.max = 1;
+    bar.hidden = true;
+    note.append(noteText, bar);
+    main.append(label, command, note);
     const status = document.createElement("span");
     status.className = "activity-status";
-    activity.append(label, status);
+    activity.append(main, status);
     state.activities.set(activityId, activity);
 
     const lastAssistant = [...elements.messages.querySelectorAll(".message.assistant")].at(-1);
@@ -1813,7 +1877,14 @@ function renderToolStart(event) {
     (body || elements.messages).append(activity);
   }
 
-  activity.querySelector(".activity-label").textContent = detail ? `${name} · ${detail}` : name;
+  activity.insight = insight || null;
+  const technical = detail ? `${name} · ${detail}` : name;
+  // Claude writes a plain description of each command; lead with it and keep
+  // the command itself underneath for anyone who wants it.
+  activity.querySelector(".activity-label").textContent = insight?.summary || technical;
+  const command = activity.querySelector(".activity-command");
+  command.textContent = insight?.summary ? technical : "";
+  command.hidden = !insight?.summary;
   updateRunningActivities();
   scrollToBottom();
 }
@@ -1825,6 +1896,8 @@ function renderToolEnd(event) {
     return;
   }
   activity.classList.remove("running");
+  const note = activity.querySelector(".activity-note");
+  if (note) note.hidden = true;
   activity.classList.toggle("complete", ok !== false);
   activity.classList.toggle("failed", ok === false);
   const status = activity.querySelector(".activity-status");

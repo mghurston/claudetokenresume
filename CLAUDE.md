@@ -511,6 +511,16 @@ Studio is left in place and still works; the two use separate data folders
   and a finished one shows how long it took. Before that, a long command (a
   search over a whole drive) looked exactly like a frozen app: still typing
   dots and a grey card. The dots are removed once a step starts under them.
+  A clock alone does not say whether to wait or press Stop, so after 5s the
+  card also says what the step is doing and when it ends. There is no real
+  ETA for a search, so `src/step-insight.mjs` gives only what is knowable: an
+  exact end for a sleep, otherwise the latest it can end (Claude Code stops a
+  foreground command at its timeout: 2 min default, `BASH_DEFAULT_TIMEOUT_MS`,
+  max 10; verified live, a 45s command under a 10s limit ended at 10s), plus
+  why that kind of command is slow, naming what it touches ("your Claude Code
+  history", "a whole drive"). The card leads with Claude's own `description`
+  of the command. Claude Code refuses long `Start-Sleep` calls outright, so
+  the e2e uses `ping -n` for its long command.
 - **Text size belongs to the shell, not Chromium.** Chromium keys zoom to the
   origin and the port can change between launches, so `main.cjs` stores the
   factor in `window.json` and applies it on every load. Ctrl and =/+/-/0

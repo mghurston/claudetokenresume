@@ -2172,9 +2172,54 @@ html[data-theme="dark"][data-vision="high-contrast"] {
 
 /* ---- Tool steps: running, done, failed --------------------------------- */
 
-.activity-card .activity-label {
+.activity-card .activity-main {
+  display: grid;
   flex: 1 1 auto;
   min-width: 0;
+  gap: 3px;
+}
+
+.activity-card .activity-command {
+  overflow: hidden;
+  color: var(--text-faint);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-card .activity-command[hidden],
+.activity-card .activity-note[hidden],
+.activity-card .activity-progress[hidden] {
+  display: none;
+}
+
+.activity-card .activity-note {
+  display: grid;
+  gap: 6px;
+  margin-top: 4px;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.activity-card .activity-progress {
+  width: 100%;
+  height: 4px;
+  border: 0;
+  border-radius: 2px;
+  appearance: none;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.activity-card .activity-progress::-webkit-progress-bar {
+  background: var(--border);
+}
+
+.activity-card .activity-progress::-webkit-progress-value {
+  background: var(--accent);
+  transition: width 1s linear;
 }
 
 .activity-card .activity-status {

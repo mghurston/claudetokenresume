@@ -145,7 +145,7 @@ try {
   await page.selectOption("#modeSelect", "bypassPermissions");
   await page.fill(
     "#messageInput",
-    "Run exactly this one PowerShell command and nothing else: Start-Sleep -Seconds 9. Then reply with the single word done.",
+    "Run exactly this one PowerShell command and nothing else: Start-Sleep -Seconds 12. Then reply with the single word done.",
   );
   await page.click("#sendButton");
   await page.waitForSelector(".activity-card.running", { timeout: 120000 });
@@ -163,6 +163,13 @@ try {
     return Boolean(card?.closest(".message")?.querySelector(".message-content > .typing-indicator"));
   });
   check("no stale typing dots sit above a running step", !dotsUnderStep);
+  await page.waitForSelector(".activity-card.running .activity-note:not([hidden])", { timeout: 10000 });
+  const sleepNote = await page.textContent(".activity-card.running .activity-note-text");
+  check(
+    "after a few seconds it says what the step is doing and when it ends",
+    /Waiting 12 seconds on purpose\. Should finish at about \d{1,2}:\d{2}:\d{2}/.test(sleepNote),
+    sleepNote,
+  );
   await page.waitForFunction(() => !document.querySelector(".activity-card.running"), null, { timeout: 120000 });
   const finished = await page.evaluate(() => {
     const card = [...document.querySelectorAll(".activity-card")].at(-1);
@@ -173,8 +180,40 @@ try {
     /complete/.test(finished.cls || "") && /^\d+s$/.test(finished.status || ""),
     JSON.stringify(finished),
   );
+
+  // The note promises a command cannot run past its limit. Hold Claude Code
+  // to that: a 45-second ping under a 10-second limit must end near 10s.
+  const before = await page.locator(".activity-card").count();
+  await page.fill(
+    "#messageInput",
+    "Run exactly this one PowerShell command with the tool's timeout parameter set to 10000: ping -n 46 127.0.0.1. Do not retry, do not run it in the background. Then reply with the single word over.",
+  );
+  await page.click("#sendButton");
+  await page.waitForFunction((count) => document.querySelectorAll(".activity-card").length > count, before, { timeout: 120000 });
+  await page.waitForSelector(".activity-card.running .activity-note:not([hidden])", { timeout: 15000 });
+  const limitNote = await page.textContent(".activity-card.running .activity-note-text");
+  check(
+    "a command with no known length gives the latest it can end",
+    /cannot run past \d{1,2}:\d{2}:\d{2}.*10s limit/.test(limitNote),
+    limitNote,
+  );
+  await page.waitForFunction(() => !document.querySelector(".activity-card.running"), null, { timeout: 120000 });
+  const limited = await page.evaluate(() => {
+    const card = [...document.querySelectorAll(".activity-card")].at(-1);
+    return card?.querySelector(".activity-status")?.textContent || "";
+  });
+  const limitedSeconds = Number((limited.match(/(\d+)s/) || [])[1]);
+  check(
+    "Claude Code really stops a command at its limit",
+    limitedSeconds >= 9 && limitedSeconds <= 20,
+    limited,
+  );
 } catch (error) {
   check("run completed", false, error.message.split("\n")[0]);
+  const cards = await page
+    ?.evaluate(() => [...document.querySelectorAll(".activity-card")].map((card) => `${card.className} | ${card.innerText.replace(/\s+/g, " ")}`))
+    .catch(() => []);
+  for (const card of cards || []) console.log(`  card: ${card}`);
 } finally {
   if (app) await quit(app, page);
   try {

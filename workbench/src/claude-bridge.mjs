@@ -1,5 +1,6 @@
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { EDIT_TOOL_MATCHER } from "./change-tracker.mjs";
+import { describeStep } from "./step-insight.mjs";
 
 /**
  * Owns the live Claude Code processes behind Workbench.
@@ -362,6 +363,7 @@ class SessionRunner {
             toolCallId: block.id,
             name: block.name,
             detail: toolDetail(block.input),
+            insight: describeStep(block.name, block.input),
           }),
         );
       }
