@@ -51,6 +51,18 @@ anything is still running, it asks first.
 - **Terminal.** A real shell in the task's folder, one per folder, kept alive
   while you switch tasks (Ctrl+\`).
 
+## Accessibility
+
+- **Text size.** Ctrl and + / - / 0 (Cmd on a Mac), the number pad, or Ctrl
+  and the mouse wheel. Kept the next time you open the app.
+- **Colors.** The Accessibility button in the sidebar footer offers palettes
+  for red-green and blue-yellow color blindness, and a high-contrast mode.
+  Finished, failed and stopped steps also carry a symbol, so color is never
+  the only signal.
+- **Slow steps explain themselves.** A step that runs more than a few
+  seconds says what it is doing, why that kind of step can be slow, and the
+  latest it can end.
+
 ## Layout
 
 | Path | What it is |
@@ -73,3 +85,6 @@ Data lives in `~/.claude-workbench` (separate from Studio's), and the log is
 - `npm test`: unit tests, no tokens spent.
 - `npm run e2e`: drives the real app in a hidden window through a real Claude
   turn (a few cents): terminal, worktree task, changes, commit, merge, remove.
+- `node scripts/e2e-accessibility.mjs`: text size keys, color modes, and the
+  running-step messages, including a real command stopped at its time limit
+  (a few cents).
