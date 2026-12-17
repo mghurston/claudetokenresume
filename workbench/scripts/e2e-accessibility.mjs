@@ -2,7 +2,7 @@
 // step, in the real desktop app (hidden window) with a real Claude turn.
 // Spends a few cents of tokens, which is why it lives in scripts/.
 //
-//   node scripts/e2e-accessibility.mjs
+//   node scripts/e2e-accessibility.mjs [--screens <dir>]
 //
 // The clock exists because a long command used to look exactly like a frozen
 // app: still dots and a grey card for a minute and a half.
@@ -18,6 +18,11 @@ const temp = mkdtempSync(path.join(os.tmpdir(), "wb-a11y-"));
 const dataDir = path.join(temp, "data");
 const project = path.join(temp, "a11y-project");
 mkdirSync(project);
+
+const screensArg = process.argv.indexOf("--screens");
+const screens = screensArg > 0 ? process.argv[screensArg + 1] : null;
+if (screens) mkdirSync(screens, { recursive: true });
+const snap = (name) => (screens ? page.screenshot({ path: path.join(screens, `${name}.png`) }) : null);
 
 const results = [];
 function check(name, ok, detail = "") {
@@ -165,6 +170,7 @@ try {
   check("no stale typing dots sit above a running step", !dotsUnderStep);
   await page.waitForSelector(".activity-card.running .activity-note:not([hidden])", { timeout: 10000 });
   const sleepNote = await page.textContent(".activity-card.running .activity-note-text");
+  await snap("step-running-exact");
   check(
     "after a few seconds it says what the step is doing and when it ends",
     /Waiting 12 seconds on purpose\. Should finish at about \d{1,2}:\d{2}:\d{2}/.test(sleepNote),
@@ -192,21 +198,37 @@ try {
   await page.waitForFunction((count) => document.querySelectorAll(".activity-card").length > count, before, { timeout: 120000 });
   await page.waitForSelector(".activity-card.running .activity-note:not([hidden])", { timeout: 15000 });
   const limitNote = await page.textContent(".activity-card.running .activity-note-text");
+  const limitedCard = await page.evaluateHandle(() => document.querySelector(".activity-card.running"));
+  await snap("step-running-limit");
+  for (const factor of [1.5, 2]) {
+    await app.evaluate(({ BrowserWindow }, f) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(f), factor);
+    await sleep(700);
+    await snap(`step-running-zoom-${factor * 100}`);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    check(`nothing spills sideways at ${factor * 100}% text`, overflow <= 1, `${overflow}px`);
+  }
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(1));
   check(
     "a command with no known length gives the latest it can end",
     /cannot run past \d{1,2}:\d{2}:\d{2}.*10s limit/.test(limitNote),
     limitNote,
   );
-  await page.waitForFunction(() => !document.querySelector(".activity-card.running"), null, { timeout: 120000 });
-  const limited = await page.evaluate(() => {
-    const card = [...document.querySelectorAll(".activity-card")].at(-1);
-    return card?.querySelector(".activity-status")?.textContent || "";
-  });
-  const limitedSeconds = Number((limited.match(/(\d+)s/) || [])[1]);
+  await page.waitForFunction((card) => !card.classList.contains("running"), limitedCard, { timeout: 120000, polling: 100 });
+  const limited = await page.evaluate((card) => ({
+    wallSeconds: Math.round((Date.now() - Number(card.dataset.startedAt)) / 1000),
+    cls: card.className,
+    status: card.querySelector(".activity-status")?.textContent || "",
+  }), limitedCard);
+  await snap("step-finished");
   check(
     "Claude Code really stops a command at its limit",
-    limitedSeconds >= 9 && limitedSeconds <= 20,
-    limited,
+    limited.wallSeconds >= 9 && limited.wallSeconds <= 20,
+    `${limited.wallSeconds}s on the clock`,
+  );
+  check(
+    "a command stopped at its limit says so, not a green check",
+    /timed-out/.test(limited.cls) && !/complete/.test(limited.cls) && limited.status === "Stopped at its 10s limit",
+    JSON.stringify(limited),
   );
 } catch (error) {
   check("run completed", false, error.message.split("\n")[0]);

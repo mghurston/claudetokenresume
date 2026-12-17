@@ -520,7 +520,20 @@ Studio is left in place and still works; the two use separate data folders
   why that kind of command is slow, naming what it touches ("your Claude Code
   history", "a whole drive"). The card leads with Claude's own `description`
   of the command. Claude Code refuses long `Start-Sleep` calls outright, so
-  the e2e uses `ping -n` for its long command.
+  the e2e uses `ping -n` for its long command. A command stopped at its
+  limit comes back as an ordinary result, so the card decides by elapsed
+  time: within 1s of the limit it reads "Stopped at its 2m limit" in the
+  warning color, never a green check. The note is a live region, so it is
+  only rewritten when its words change (a per-second rewrite can be read
+  aloud every second).
+- **Contrast is checked, not eyeballed.** axe-core over both themes, all
+  four color modes, every dialog and a conversation came back clean on
+  2026-12-16 after `--text-faint` was darkened and `--on-accent` /
+  `--on-danger` were added: white on the dark theme's light-blue accent was
+  2.5:1. Anything drawn on a solid accent or danger fill uses those.
+- **After Quit the page stops reconnecting.** `state.serverStopped` ends the
+  event-stream loop; it used to knock on the dead port forever behind the
+  "stopped" overlay (the e2e-ui console check caught it).
 - **Text size belongs to the shell, not Chromium.** Chromium keys zoom to the
   origin and the port can change between launches, so `main.cjs` stores the
   factor in `window.json` and applies it on every load. Ctrl and =/+/-/0

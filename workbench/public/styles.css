@@ -8,8 +8,11 @@
   --border: #d8dee4;
   --border-strong: #afb8c1;
   --text: #1f2328;
-  --text-muted: #636c76;
-  --text-faint: #8c959f;
+  --text-muted: #57606a;
+  --text-faint: #656d76;
+  /* Text and icons drawn on a solid accent or danger fill. */
+  --on-accent: #ffffff;
+  --on-danger: #ffffff;
   --accent: #0969da;
   --accent-hover: #0550ae;
   --accent-soft: #ddf4ff;
@@ -37,7 +40,10 @@ html[data-theme="dark"] {
   --border-strong: #484f58;
   --text: #e6edf3;
   --text-muted: #9da7b3;
-  --text-faint: #768390;
+  --text-faint: #848d97;
+  /* The dark accent is a light blue: white on it measured 2.5:1. */
+  --on-accent: #0d1117;
+  --on-danger: #ffffff;
   --accent: #58a6ff;
   --accent-hover: #79c0ff;
   --accent-soft: #13233a;
@@ -614,6 +620,7 @@ svg {
 
 .sidebar-footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   min-height: 58px;
@@ -622,10 +629,12 @@ svg {
   background: color-mix(in srgb, var(--sidebar) 92%, transparent);
 }
 
+/* The status gets its own line: squeezed in beside six buttons it was cut
+   down to "Cla... CLI ...", which says nothing. */
 .connection-row {
   display: flex;
   min-width: 0;
-  flex: 1;
+  flex: 1 0 100%;
   align-items: center;
   gap: 8px;
 }
@@ -1247,7 +1256,7 @@ button.composer-control {
   width: 10px;
   height: 10px;
   border-radius: 2px;
-  background: white;
+  background: var(--on-danger);
 }
 
 .composer-note {
@@ -1718,7 +1727,7 @@ button.composer-control {
 .button.primary {
   border-color: var(--accent);
   background: var(--accent);
-  color: white;
+  color: var(--on-accent);
 }
 
 .button.primary:hover {
@@ -2126,6 +2135,10 @@ html[data-vision="red-green"] {
   --warning: #7a5d00;
 }
 
+html[data-theme="dark"][data-vision] {
+  --on-danger: #0d1117;
+}
+
 html[data-theme="dark"][data-vision="red-green"] {
   --success: #56b4e9;
   --danger: #ff9447;
@@ -2256,6 +2269,14 @@ html[data-theme="dark"][data-vision="high-contrast"] {
   font-weight: 700;
 }
 
+.activity-card.timed-out {
+  color: var(--warning);
+}
+
+.activity-card.timed-out .activity-status::before {
+  content: "\23F1\00a0";
+}
+
 .activity-card.failed .activity-status::before {
   content: "\2715\00a0";
   font-weight: 700;
@@ -2271,6 +2292,10 @@ html[data-theme="dark"][data-vision="high-contrast"] {
   .activity-card.running .activity-status::before,
   .typing-indicator span {
     animation: none;
+  }
+
+  .activity-card .activity-progress::-webkit-progress-value {
+    transition: none;
   }
 }
 
@@ -2337,4 +2362,9 @@ html[data-theme="dark"][data-vision="high-contrast"] {
 .a11y-choice small {
   color: var(--text-muted);
   font-size: 11.5px;
+}
+
+/* The selected row's tinted background pulled the faint date under 4.5:1. */
+.session-item.active .session-item-meta {
+  color: var(--text-muted);
 }

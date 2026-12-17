@@ -488,17 +488,24 @@ async function quitStudio() {
   // In the desktop app the shell owns quitting: it stops the server, closes
   // the terminals and exits. This dialog already asked, so it does not ask again.
   if (window.desktop) {
+    // This call always quits (it is confirmed), so stop listening first.
+    state.serverStopped = true;
     await window.desktop.quit();
     return;
   }
+  // Nothing is coming back, so the event stream must stop reconnecting:
+  // it used to keep knocking on the dead port forever behind the overlay.
+  state.serverStopped = true;
   try {
     await api("/api/shutdown", { method: "POST" });
   } catch (error) {
     // A 401 is never a retry — `api` has already raised the sign-in card.
     if (error.status === 401) {
+      state.serverStopped = false;
       return;
     }
     if (error.status) {
+      state.serverStopped = false;
       showToast(error.message, "error");
       return;
     }
@@ -1816,7 +1823,10 @@ function updateRunningActivities() {
     if (!note || !insight || elapsed < STEP_NOTE_AFTER_MS) continue;
     const { text, progress } = stepNote(insight, started, elapsed);
     note.hidden = false;
-    note.querySelector(".activity-note-text").textContent = text;
+    // The note is a live region: rewriting it every second, even with the
+    // same words, can make a screen reader read it out every second.
+    const noteText = note.querySelector(".activity-note-text");
+    if (noteText.textContent !== text) noteText.textContent = text;
     const bar = note.querySelector(".activity-progress");
     bar.hidden = progress === null;
     if (progress !== null) bar.value = Math.min(1, progress);
@@ -1898,13 +1908,25 @@ function renderToolEnd(event) {
   activity.classList.remove("running");
   const note = activity.querySelector(".activity-note");
   if (note) note.hidden = true;
-  activity.classList.toggle("complete", ok !== false);
+  const ended = Date.parse(event.timestamp || "");
+  const elapsed = (Number.isFinite(ended) ? ended : Date.now()) - Number(activity.dataset.startedAt);
+  // Claude Code reports a command it stopped at its time limit as an ordinary
+  // result, so without this the card showed a green check for a command that
+  // never finished. Reaching the limit is the tell.
+  const limitMs = activity.insight?.limitMs;
+  const timedOut = ok !== false && !denied && limitMs && elapsed >= limitMs - 1000;
+  activity.classList.toggle("complete", ok !== false && !timedOut);
   activity.classList.toggle("failed", ok === false);
+  activity.classList.toggle("timed-out", Boolean(timedOut));
   const status = activity.querySelector(".activity-status");
   if (status) {
-    const ended = Date.parse(event.timestamp || "");
-    const elapsed = (Number.isFinite(ended) ? ended : Date.now()) - Number(activity.dataset.startedAt);
-    status.textContent = denied ? "Denied" : ok === false ? "Failed" : formatElapsed(elapsed);
+    status.textContent = denied
+      ? "Denied"
+      : ok === false
+        ? "Failed"
+        : timedOut
+          ? `Stopped at its ${formatElapsed(limitMs)} limit`
+          : formatElapsed(elapsed);
   }
 }
 
@@ -2757,7 +2779,7 @@ function handleSseFrame(frame) {
 async function connectEventStream() {
   let retryDelay = 500;
   let failures = 0;
-  while (true) {
+  while (!state.serverStopped) {
     try {
       const response = await fetch("/api/events", {
         cache: "no-store",
@@ -2799,6 +2821,7 @@ async function connectEventStream() {
       if (failures >= 3) {
         setServerUnreachable();
       }
+      if (state.serverStopped) return;
       await new Promise((resolve) => setTimeout(resolve, retryDelay));
       retryDelay = Math.min(retryDelay * 2, 5000);
     } finally {
