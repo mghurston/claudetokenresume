@@ -2114,3 +2114,182 @@ button.composer-control {
   color: var(--text-faint);
   font-size: 11px;
 }
+
+/* ---- Accessibility: color-vision palettes ------------------------------
+   Only the status colors change. Okabe-Ito based, checked against
+   simulated protan/deutan/tritan vision so done, failed and warning stay
+   apart. Every status also carries a symbol, so color is never the only cue. */
+
+html[data-vision="red-green"] {
+  --success: #0063a6;
+  --danger: #c24e00;
+  --warning: #7a5d00;
+}
+
+html[data-theme="dark"][data-vision="red-green"] {
+  --success: #56b4e9;
+  --danger: #ff9447;
+  --warning: #f0e442;
+}
+
+html[data-vision="blue-yellow"] {
+  --success: #00796b;
+  --danger: #c2185b;
+  --warning: #5e35b1;
+}
+
+html[data-theme="dark"][data-vision="blue-yellow"] {
+  --success: #4dd0c4;
+  --danger: #ff6fa5;
+  --warning: #b39ddb;
+}
+
+html[data-vision="high-contrast"] {
+  --border: #57606a;
+  --border-strong: #24292f;
+  --text: #000000;
+  --text-muted: #24292f;
+  --text-faint: #424a53;
+  --accent: #0349b4;
+  --success: #055d20;
+  --danger: #a40e26;
+  --warning: #744500;
+}
+
+html[data-theme="dark"][data-vision="high-contrast"] {
+  --bg: #000000;
+  --surface: #000000;
+  --border: #9ea7b3;
+  --border-strong: #c9d1d9;
+  --text: #ffffff;
+  --text-muted: #e6edf3;
+  --text-faint: #c9d1d9;
+  --accent: #71b7ff;
+  --success: #4ae168;
+  --danger: #ff8a80;
+  --warning: #f0c75a;
+}
+
+/* ---- Tool steps: running, done, failed --------------------------------- */
+
+.activity-card .activity-label {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.activity-card .activity-status {
+  flex: 0 0 auto;
+  margin-left: 8px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.activity-card.running {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  color: var(--text);
+}
+
+.activity-card.running .activity-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent);
+}
+
+.activity-card.running .activity-status::before {
+  width: 10px;
+  height: 10px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  content: "";
+  animation: activity-spin 0.9s linear infinite;
+}
+
+.activity-card.complete .activity-status::before {
+  content: "\2713\00a0";
+  font-weight: 700;
+}
+
+.activity-card.failed .activity-status::before {
+  content: "\2715\00a0";
+  font-weight: 700;
+}
+
+@keyframes activity-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .activity-card.running .activity-status::before,
+  .typing-indicator span {
+    animation: none;
+  }
+}
+
+/* ---- Accessibility dialog ---------------------------------------------- */
+
+.a11y-group {
+  margin: 18px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.a11y-group legend {
+  margin-bottom: 8px;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.a11y-zoom {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.a11y-zoom output {
+  min-width: 52px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.a11y-hint {
+  margin: 8px 0 0;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.a11y-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 6px;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.a11y-choice:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.a11y-choice input {
+  margin-top: 3px;
+}
+
+.a11y-choice span {
+  display: grid;
+  gap: 2px;
+}
+
+.a11y-choice small {
+  color: var(--text-muted);
+  font-size: 11.5px;
+}

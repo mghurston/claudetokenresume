@@ -234,6 +234,49 @@ async function serverFailed(reason) {
   }
 }
 
+// Text size. The app owns it rather than Chromium, because Chromium keys zoom
+// to the origin and the port can change between launches, which would quietly
+// forget the setting. Steps match the browser's own.
+const ZOOM_STEPS = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+let zoomFactor = 1;
+
+function clampZoom(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return 1;
+  return Math.min(ZOOM_STEPS.at(-1), Math.max(ZOOM_STEPS[0], number));
+}
+
+function setZoom(value) {
+  zoomFactor = clampZoom(value);
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.setZoomFactor(zoomFactor);
+    mainWindow.webContents.send("app:zoom", zoomFactor);
+  }
+  saveWindowState();
+  return zoomFactor;
+}
+
+function stepZoom(direction) {
+  if (direction === 0) return setZoom(1);
+  const steps = direction > 0 ? ZOOM_STEPS : [...ZOOM_STEPS].reverse();
+  const next = steps.find((step) => (direction > 0 ? step > zoomFactor + 0.001 : step < zoomFactor - 0.001));
+  return setZoom(next ?? zoomFactor);
+}
+
+/**
+ * Ctrl (Cmd on a Mac) with + / = / - / 0, on either the main keys or the
+ * numpad. The menu's built-in zoom roles only answer Ctrl+Shift+= for zoom
+ * in, so the key everyone actually presses did nothing.
+ */
+function zoomDirectionForInput(input) {
+  if (input.type !== "keyDown" || input.alt) return null;
+  if (!(process.platform === "darwin" ? input.meta : input.control)) return null;
+  if (input.key === "=" || input.key === "+" || input.code === "NumpadAdd") return 1;
+  if (input.key === "-" || input.key === "_" || input.code === "NumpadSubtract") return -1;
+  if (input.key === "0" || input.code === "Numpad0") return 0;
+  return null;
+}
+
 function readWindowState() {
   try {
     return JSON.parse(fs.readFileSync(WINDOW_STATE_FILE, "utf8"));
@@ -248,7 +291,7 @@ function saveWindowState() {
   try {
     fs.writeFileSync(
       WINDOW_STATE_FILE,
-      JSON.stringify({ ...bounds, maximized: mainWindow.isMaximized() }),
+      JSON.stringify({ ...bounds, maximized: mainWindow.isMaximized(), zoom: zoomFactor }),
     );
   } catch {
     // Not worth failing over.
@@ -337,6 +380,21 @@ function createWindow() {
     },
   });
   if (saved.maximized) mainWindow.maximize();
+  zoomFactor = clampZoom(saved.zoom ?? 1);
+  mainWindow.webContents.on("did-finish-load", () => {
+    mainWindow?.webContents.setZoomFactor(zoomFactor);
+    mainWindow?.webContents.send("app:zoom", zoomFactor);
+  });
+  mainWindow.webContents.on("before-input-event", (event, input) => {
+    const direction = zoomDirectionForInput(input);
+    if (direction === null) return;
+    event.preventDefault();
+    stepZoom(direction);
+  });
+  // Ctrl + mouse wheel.
+  mainWindow.webContents.on("zoom-changed", (_event, direction) => {
+    stepZoom(direction === "in" ? 1 : -1);
+  });
 
   // Links leave the app for the real browser; the app itself never navigates
   // away from its own page.
@@ -572,6 +630,9 @@ function registerIpc() {
     version: app.getVersion(),
     logFile: LOG_FILE,
   }));
+  handle("zoom:get", () => zoomFactor);
+  handle("zoom:set", (_event, value) => setZoom(value));
+  handle("zoom:step", (_event, direction) => stepZoom(Math.sign(Number(direction) || 0)));
   handle("shell:open-path", async (_event, target) => {
     const valid = existingPath(target);
     if (!valid) throw new Error("That file or folder does not exist.");
@@ -694,9 +755,9 @@ app.whenReady().then(async () => {
           { role: "reload" },
           { role: "toggleDevTools" },
           { type: "separator" },
-          { role: "resetZoom" },
-          { role: "zoomIn" },
-          { role: "zoomOut" },
+          { label: "Actual Size", accelerator: "CommandOrControl+0", click: () => stepZoom(0) },
+          { label: "Zoom In", accelerator: "CommandOrControl+=", click: () => stepZoom(1) },
+          { label: "Zoom Out", accelerator: "CommandOrControl+-", click: () => stepZoom(-1) },
           { type: "separator" },
           { role: "togglefullscreen" },
         ],

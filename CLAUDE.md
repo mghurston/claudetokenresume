@@ -507,6 +507,22 @@ Studio is left in place and still works; the two use separate data folders
   `public/vendor/` (git-ignored) by `scripts/vendor.mjs` before every start,
   which also fetches Electron's binary when npm skipped its install step (it
   did, on this machine). CSP allows inline styles because xterm needs them.
+- **A running step shows a live clock** ("Running 1m 05s") and a spinner,
+  and a finished one shows how long it took. Before that, a long command (a
+  search over a whole drive) looked exactly like a frozen app: still typing
+  dots and a grey card. The dots are removed once a step starts under them.
+- **Text size belongs to the shell, not Chromium.** Chromium keys zoom to the
+  origin and the port can change between launches, so `main.cjs` stores the
+  factor in `window.json` and applies it on every load. Ctrl and =/+/-/0
+  (numpad too) are caught in `before-input-event`: the menu's built-in zoom
+  roles only answered Ctrl+Shift+= for zoom in. Ctrl+wheel goes through
+  `zoom-changed`. The Accessibility dialog (sidebar footer) moves the same
+  setting and picks a color-vision palette (`html[data-vision]`: red-green,
+  blue-yellow, high contrast), which only swaps the status colors. Done and
+  failed steps also carry a symbol so color is never the only cue.
+  `scripts/e2e-accessibility.mjs` covers all of it; its key presses go
+  through `sendInputEvent`, because Playwright's keyboard skips
+  `before-input-event` and would pass or fail for the wrong reason.
 - **No product names of other tools** in code, docs or commits (see memory).
 
 `npm test` is the unit suite; `npm run e2e` (`scripts/e2e-desktop.mjs`) drives

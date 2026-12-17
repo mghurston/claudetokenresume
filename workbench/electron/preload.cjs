@@ -15,6 +15,12 @@ contextBridge.exposeInMainWorld("desktop", {
   quit: () => ipcRenderer.invoke("app:quit"),
   openPath: (target) => ipcRenderer.invoke("shell:open-path", target),
   showItem: (target) => ipcRenderer.invoke("shell:show-item", target),
+  zoom: {
+    get: () => ipcRenderer.invoke("zoom:get"),
+    set: (factor) => ipcRenderer.invoke("zoom:set", factor),
+    step: (direction) => ipcRenderer.invoke("zoom:step", direction),
+    onChange: (callback) => subscribe("app:zoom", callback),
+  },
   setAttention: (count) => ipcRenderer.send("app:attention", count),
   term: {
     create: (options) => ipcRenderer.invoke("term:create", options),

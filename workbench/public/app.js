@@ -141,6 +141,9 @@ const elements = {
   statusDot: document.querySelector("#statusDot"),
   stopButton: document.querySelector("#stopButton"),
   themeButton: document.querySelector("#themeButton"),
+  accessibilityButton: document.querySelector("#accessibilityButton"),
+  accessibilityDialog: document.querySelector("#accessibilityDialog"),
+  zoomValue: document.querySelector("#zoomValue"),
   toastRegion: document.querySelector("#toastRegion"),
   uploadStatus: document.querySelector("#uploadStatus"),
   watchButton: document.querySelector("#watchButton"),
@@ -1750,6 +1753,40 @@ function completeLiveMessage(messageId, content) {
   scrollToBottom();
 }
 
+/**
+ * How long a step has run, in words a person reads at a glance: "8s", "1m 05s".
+ */
+function formatElapsed(ms) {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes}m ${String(seconds % 60).padStart(2, "0")}s`;
+}
+
+/**
+ * A running step shows a spinner and a live clock. Without it a long command
+ * (a search over a whole drive, a build) looked exactly like a frozen app:
+ * three still dots and a grey card for a minute and a half.
+ */
+function updateRunningActivities() {
+  const now = Date.now();
+  for (const activity of document.querySelectorAll(".activity-card.running")) {
+    const started = Number(activity.dataset.startedAt) || now;
+    const status = activity.querySelector(".activity-status");
+    if (status) status.textContent = `Running ${formatElapsed(now - started)}`;
+  }
+}
+setInterval(updateRunningActivities, 1000);
+
+/** A step still marked running when its turn ended was cut off, not finished. */
+function settleRunningActivities(label = "Stopped") {
+  for (const activity of document.querySelectorAll(".activity-card.running")) {
+    activity.classList.remove("running");
+    const status = activity.querySelector(".activity-status");
+    if (status) status.textContent = label;
+  }
+}
+
 function renderToolStart(event) {
   const { toolCallId, name, detail } = event.data || {};
   const activityId = toolCallId || event.id;
@@ -1757,17 +1794,27 @@ function renderToolStart(event) {
 
   if (!activity) {
     activity = document.createElement("div");
-    activity.className = "activity-card";
+    activity.className = "activity-card running";
+    const started = Date.parse(event.timestamp || "");
+    activity.dataset.startedAt = String(Number.isFinite(started) ? started : Date.now());
     activity.append(iconNode("tool"));
-    activity.append(document.createElement("span"));
+    const label = document.createElement("span");
+    label.className = "activity-label";
+    const status = document.createElement("span");
+    status.className = "activity-status";
+    activity.append(label, status);
     state.activities.set(activityId, activity);
 
     const lastAssistant = [...elements.messages.querySelectorAll(".message.assistant")].at(-1);
     const body = lastAssistant?.querySelector(".message-body");
+    // The step's own spinner says Claude is working now; the bubble's typing
+    // dots would otherwise sit there forever when the message has no text.
+    lastAssistant?.querySelector(".message-content > .typing-indicator")?.remove();
     (body || elements.messages).append(activity);
   }
 
-  activity.querySelector("span").textContent = detail ? `${name} · ${detail}` : name;
+  activity.querySelector(".activity-label").textContent = detail ? `${name} · ${detail}` : name;
+  updateRunningActivities();
   scrollToBottom();
 }
 
@@ -1777,10 +1824,14 @@ function renderToolEnd(event) {
   if (!activity) {
     return;
   }
+  activity.classList.remove("running");
   activity.classList.toggle("complete", ok !== false);
   activity.classList.toggle("failed", ok === false);
-  if (denied) {
-    activity.querySelector("span").textContent += " · denied";
+  const status = activity.querySelector(".activity-status");
+  if (status) {
+    const ended = Date.parse(event.timestamp || "");
+    const elapsed = (Number.isFinite(ended) ? ended : Date.now()) - Number(activity.dataset.startedAt);
+    status.textContent = denied ? "Denied" : ok === false ? "Failed" : formatElapsed(elapsed);
   }
 }
 
@@ -2523,7 +2574,10 @@ function handleClaudeEvent(payload) {
   } else if (event.type === "tool.end") {
     renderToolEnd(event);
   } else if (event.type === "session.error") {
+    settleRunningActivities("Stopped");
     showToast(event.data.message || "Claude Code reported an error.", "error");
+  } else if (event.type === "session.idle") {
+    settleRunningActivities("Stopped");
   }
 }
 
@@ -2687,6 +2741,67 @@ function closeSidebar() {
 function setTheme(theme) {
   document.documentElement.dataset.theme = theme;
   localStorage.setItem("claude-cli-studio-theme", theme);
+}
+
+const VISION_KEY = "claude-workbench-color-vision";
+const VISION_MODES = new Set(["standard", "red-green", "blue-yellow", "high-contrast"]);
+const TEXT_SIZE_KEY = "claude-workbench-text-size";
+const TEXT_SIZE_STEPS = [0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
+
+function setVision(mode) {
+  const value = VISION_MODES.has(mode) ? mode : "standard";
+  if (value === "standard") delete document.documentElement.dataset.vision;
+  else document.documentElement.dataset.vision = value;
+  localStorage.setItem(VISION_KEY, value);
+  for (const input of document.querySelectorAll('input[name="vision"]')) {
+    input.checked = input.value === value;
+  }
+}
+
+function showZoom(factor) {
+  if (elements.zoomValue) elements.zoomValue.textContent = `${Math.round(factor * 100)}%`;
+}
+
+/**
+ * Text size. In the desktop app the shell owns zoom, so Ctrl and +/-/0 and
+ * this dialog move the same setting. In a plain browser tab the browser's own
+ * zoom already works, and the buttons fall back to CSS zoom.
+ */
+async function stepTextSize(direction) {
+  if (window.desktop?.zoom) {
+    showZoom(await window.desktop.zoom.step(direction));
+    return;
+  }
+  const current = Number(localStorage.getItem(TEXT_SIZE_KEY)) || 1;
+  let next = 1;
+  if (direction > 0) next = TEXT_SIZE_STEPS.find((step) => step > current + 0.001) ?? current;
+  if (direction < 0) next = [...TEXT_SIZE_STEPS].reverse().find((step) => step < current - 0.001) ?? current;
+  applyBrowserTextSize(next);
+}
+
+function applyBrowserTextSize(factor) {
+  localStorage.setItem(TEXT_SIZE_KEY, String(factor));
+  document.documentElement.style.zoom = factor === 1 ? "" : String(factor);
+  showZoom(factor);
+}
+
+function initializeAccessibility() {
+  setVision(localStorage.getItem(VISION_KEY) || "standard");
+  if (window.desktop?.zoom) {
+    window.desktop.zoom.onChange(showZoom);
+    window.desktop.zoom.get().then(showZoom, () => {});
+  } else {
+    applyBrowserTextSize(Number(localStorage.getItem(TEXT_SIZE_KEY)) || 1);
+  }
+  elements.accessibilityButton?.addEventListener("click", () => {
+    elements.accessibilityDialog.showModal();
+  });
+  document.querySelector("#zoomInButton")?.addEventListener("click", () => stepTextSize(1));
+  document.querySelector("#zoomOutButton")?.addEventListener("click", () => stepTextSize(-1));
+  document.querySelector("#zoomResetButton")?.addEventListener("click", () => stepTextSize(0));
+  for (const input of document.querySelectorAll('input[name="vision"]')) {
+    input.addEventListener("change", () => setVision(input.value));
+  }
 }
 
 function initializeTheme() {
@@ -3197,6 +3312,7 @@ async function restoreLastSession() {
 }
 
 initializeTheme();
+initializeAccessibility();
 initializeSidebarWidth();
 workbench = createWorkbench({
   state,

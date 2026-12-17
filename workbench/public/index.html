@@ -126,6 +126,13 @@
             </svg>
             <span>Quit</span>
           </button>
+          <button class="icon-button" id="accessibilityButton" aria-label="Accessibility: text size and colors" title="Accessibility: text size and colors">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="4.5" r="1.8"/>
+              <path d="M5 8.5l7 1.5 7-1.5"/>
+              <path d="M12 10v5l-3 6M12 15l3 6"/>
+            </svg>
+          </button>
           <button class="icon-button" id="themeButton" aria-label="Toggle theme">
             <svg class="sun-icon" viewBox="0 0 24 24" aria-hidden="true">
               <circle cx="12" cy="12" r="3.5"/>
@@ -421,6 +428,41 @@
         <footer>
           <button class="button secondary" type="button" data-close-dialog>Cancel</button>
           <button class="button primary" type="submit" id="restartConfirm">Restart</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <dialog id="accessibilityDialog" class="studio-dialog compact-dialog">
+      <form method="dialog">
+        <header>
+          <div>
+            <h2>Accessibility</h2>
+            <p>Saved on this computer and kept the next time you open Workbench.</p>
+          </div>
+        </header>
+
+        <fieldset class="a11y-group">
+          <legend>Text size</legend>
+          <div class="a11y-zoom">
+            <button class="button secondary" type="button" id="zoomOutButton" aria-label="Smaller text">A&minus;</button>
+            <output id="zoomValue" aria-live="polite">100%</output>
+            <button class="button secondary" type="button" id="zoomInButton" aria-label="Larger text">A+</button>
+            <button class="button secondary" type="button" id="zoomResetButton">Reset</button>
+          </div>
+          <p class="a11y-hint">Shortcuts: Ctrl and + to enlarge, Ctrl and &minus; to shrink, Ctrl and 0 to reset. Ctrl and the mouse wheel also works.</p>
+        </fieldset>
+
+        <fieldset class="a11y-group">
+          <legend>Colors</legend>
+          <label class="a11y-choice"><input type="radio" name="vision" value="standard" /> <span><strong>Standard</strong><small>Green for done, red for failed.</small></span></label>
+          <label class="a11y-choice"><input type="radio" name="vision" value="red-green" /> <span><strong>Red-green safe</strong><small>Blue and orange instead of green and red. For protanopia and deuteranopia.</small></span></label>
+          <label class="a11y-choice"><input type="radio" name="vision" value="blue-yellow" /> <span><strong>Blue-yellow safe</strong><small>Teal and magenta. For tritanopia.</small></span></label>
+          <label class="a11y-choice"><input type="radio" name="vision" value="high-contrast" /> <span><strong>High contrast</strong><small>Brighter text and stronger borders.</small></span></label>
+          <p class="a11y-hint">Every mode also marks finished and failed steps with a symbol, so color is never the only signal.</p>
+        </fieldset>
+
+        <footer>
+          <button class="button primary" type="submit">Done</button>
         </footer>
       </form>
     </dialog>
